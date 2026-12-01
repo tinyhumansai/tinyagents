@@ -766,9 +766,9 @@ impl<State: Send + Sync, Ctx: Send + Sync> AgentHarness<State, Ctx> {
         {
             return Ok(answered);
         }
-        // Preserve the exact attacker-controlled provider payload for host
-        // authorization/audit. `call.arguments` is later canonicalized for
-        // execution and must not overwrite what the gate evaluates.
+        // Keep the provider's call as sent for host authorization and audit.
+        // `call.arguments` is later canonicalized for execution; a call a hook
+        // renames is authorized with the arguments the hook wrote for it.
         let model_name = call.name.clone();
         let model_arguments = call.arguments.clone();
 
@@ -1188,10 +1188,11 @@ impl<State: Send + Sync, Ctx: Send + Sync> AgentHarness<State, Ctx> {
             }
         }
         // Host authorization is deliberately last in admission: the gate sees
-        // the raw provider arguments (including any forged hidden fields),
-        // while execution receives the prepared trusted arguments. A hosted
-        // run is identified from its explicit RunContext binding; the
-        // lower-level SDK path has no implicit host policy.
+        // the provider arguments as sent (or, for a renamed call, as the hook
+        // rewrote them, before preparation), including any host-injected keys
+        // the model supplied, while execution receives the prepared
+        // arguments. A hosted run is identified from its explicit RunContext
+        // binding; the lower-level SDK path has no implicit host policy.
         if let Some(binding) = crate::runtime::host_invocation_binding::<State, Ctx>(ctx)? {
             // Tool-specific facts are prepared asynchronously before the host
             // decides whether the call may run. The runtime transports the
