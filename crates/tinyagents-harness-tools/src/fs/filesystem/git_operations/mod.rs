@@ -10,7 +10,10 @@ pub(crate) mod config;
 mod render;
 
 pub use self::config::shell_git_env;
-use self::config::{disallowed_config_refusal, first_disallowed_repo_config_key, hardened_git};
+use self::config::{
+    IGNORE_DIRTY_SUBMODULES, disallowed_config_refusal, first_disallowed_repo_config_key,
+    hardened_git, run_vetted_git,
+};
 use self::render::{render_branch_markdown, render_log_markdown, render_status_markdown};
 
 /// Git operations tool for structured repository management.
@@ -98,15 +101,7 @@ impl GitOperationsTool {
     }
 
     async fn run_git_command_in(&self, cwd: &Path, args: &[&str]) -> anyhow::Result<String> {
-        if let Some(key) = first_disallowed_repo_config_key(cwd).await? {
-            tracing::debug!(
-                "[git_operations] refusing to run git: dir={}, disallowed_config_key={key}",
-                cwd.display()
-            );
-            anyhow::bail!("{}", disallowed_config_refusal(cwd, &key))
-        }
-
-        let output = hardened_git(cwd).args(args).output().await?;
+        let output = run_vetted_git(cwd, args).await?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -118,7 +113,15 @@ impl GitOperationsTool {
 
     async fn git_status(&self, cwd: &Path, _args: serde_json::Value) -> anyhow::Result<ToolResult> {
         let output = self
-            .run_git_command_in(cwd, &["status", "--porcelain=2", "--branch"])
+            .run_git_command_in(
+                cwd,
+                &[
+                    "status",
+                    "--porcelain=2",
+                    "--branch",
+                    IGNORE_DIRTY_SUBMODULES,
+                ],
+            )
             .await?;
 
         // Parse git status output into structured format
@@ -188,7 +191,13 @@ impl GitOperationsTool {
         // `--no-textconv` it did not. `hardened_git`'s `-c` list cannot close
         // this — driver names are arbitrary, so there is no finite set of keys
         // to neutralise, and the suppression has to be a command flag.
-        let mut git_args = vec!["diff", "--no-ext-diff", "--no-textconv", "--unified=3"];
+        let mut git_args = vec![
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            IGNORE_DIRTY_SUBMODULES,
+            "--unified=3",
+        ];
         if cached {
             git_args.push("--cached");
         }
@@ -651,6 +660,9 @@ mod ops_tests;
 #[cfg(test)]
 #[path = "render_tests.rs"]
 mod render_tests;
+#[cfg(test)]
+#[path = "mod_submodule_tests.rs"]
+pub(crate) mod submodule_tests;
 #[cfg(test)]
 #[path = "mod_tests.rs"]
 mod tests;
