@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased: git tools check submodule config
+
+**Behaviour.** `git_operations`, `read_workspace_state` and `read_diff` now
+check the config of every populated submodule, at any depth, against the
+same allowlist as the repository's own config, and refuse to run when one
+sets a key outside it (`core.worktree` is also allowed in a submodule). A
+submodule whose working tree is not its own directory is refused.
+
+- `status` and `diff` pass `--ignore-submodules=dirty`: a submodule on a
+  different commit is still reported, dirty content inside it is not.
+- `read_diff` runs under the same hardened git invocation and allowlist as
+  `git_operations`, with `--no-ext-diff` and `--no-textconv`, and refuses a
+  `base` that starts with `-`.
+- `git_operations` `checkout` accepts only a branch name (`.`, paths and
+  options are refused) and runs `checkout --quiet <branch> --`. `stash pop`
+  reports a fixed line.
+- `git_operations` reports `PermissionLevel::Write` from
+  `permission_level_with_args` for `commit`, `add`, `checkout` and every
+  `stash` action except `list`, and for unknown operations. `status`,
+  `diff`, `log`, `branch` and `stash list` stay `ReadOnly`, and `stash list`
+  is no longer blocked under read-only autonomy.
+
 ## 3.1.4
 
 - Releases are cut from `main`: the version bump merges through a pull request
