@@ -79,6 +79,27 @@ impl NestedFilter {
         Self::planted(root, filtered)
     }
 
+    /// `main` has no gitlink; `side` adds `inner` as one. Left on `main`
+    /// with `inner` present as an untracked nested repository.
+    pub(crate) fn on_a_branch_without_the_gitlink() -> Self {
+        let root = TempDir::new().unwrap();
+        committed_repo(root.path(), "top.txt");
+        let filtered = root.path().join("inner");
+        committed_repo(&filtered, "a.txt");
+        git(root.path(), &["checkout", "-b", "side"]);
+        git(root.path(), &["add", "inner"]);
+        git(root.path(), &["commit", "-m", "nested"]);
+        let _ = hermetic(
+            std::process::Command::new("git")
+                .args(["checkout", "main"])
+                .current_dir(root.path()),
+        )
+        .output()
+        .unwrap();
+        assert!(filtered.join(".git").exists());
+        Self::planted(root, filtered)
+    }
+
     fn planted(root: TempDir, filtered: PathBuf) -> Self {
         let scratch = TempDir::new().unwrap();
         let script = scratch.path().join("clean.sh");
@@ -171,6 +192,19 @@ async fn a_repository_nested_two_levels_down_is_checked() {
     let msg = error_text(&result);
     assert!(!fixture.ran(), "the doubly nested filter ran");
     assert!(msg.contains("filter.x.clean"), "got: {msg}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn checkout_of_a_branch_that_brings_in_a_nested_repository_does_not_enter_it() {
+    let fixture = NestedFilter::on_a_branch_without_the_gitlink();
+    let tool = test_tool(fixture.root.path());
+    let result = tool
+        .execute(json!({"operation": "checkout", "branch": "side"}))
+        .await
+        .unwrap();
+    assert!(!fixture.ran(), "checkout entered the nested repository");
+    assert!(!result.is_error, "{}", result.output());
 }
 
 #[tokio::test]

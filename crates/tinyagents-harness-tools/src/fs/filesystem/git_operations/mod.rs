@@ -417,9 +417,12 @@ impl GitOperationsTool {
         if branch_name.contains('@') || branch_name.contains('^') || branch_name.contains('~') {
             anyhow::bail!("Branch name contains invalid characters");
         }
+        if branch_name.starts_with('-') {
+            anyhow::bail!("Invalid branch specification");
+        }
 
         let output = self
-            .run_git_command_in(cwd, &["checkout", branch_name])
+            .run_git_command_in(cwd, &["checkout", "--quiet", branch_name, "--"])
             .await;
 
         match output {
@@ -441,7 +444,10 @@ impl GitOperationsTool {
                 self.run_git_command_in(cwd, &["stash", "push", "-m", "auto-stash"])
                     .await
             }
-            "pop" => self.run_git_command_in(cwd, &["stash", "pop"]).await,
+            "pop" => self
+                .run_git_command_in(cwd, &["stash", "pop", "--quiet"])
+                .await
+                .map(|_| "Applied and dropped the latest stash.".to_string()),
             "list" => self.run_git_command_in(cwd, &["stash", "list"]).await,
             "drop" => {
                 let index_raw = args
