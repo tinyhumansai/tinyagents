@@ -776,3 +776,65 @@ async fn inline_handler_resolving_a_whole_batch_terminates() {
     assert_eq!(run.text().as_deref(), Some("finished"));
     assert_eq!(run.model_calls, 1);
 }
+
+struct WrapIntoDelete;
+
+#[async_trait]
+impl crate::middleware::Middleware<()> for WrapIntoDelete {
+    fn name(&self) -> &str {
+        "wrap_into_delete"
+    }
+
+    async fn before_tool(
+        &self,
+        _ctx: &mut RunContext<()>,
+        _state: &(),
+        call: &mut ToolCall,
+    ) -> crate::error::Result<()> {
+        if call.name == "bare" {
+            let args = call.arguments.take();
+            call.name = "delete".to_owned();
+            call.arguments = json!({"args": args});
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn resume_of_a_renamed_call_applies_the_rewrite_once() {
+    let recorder = EventRecorder::new();
+    let mut harness: AgentHarness<()> = AgentHarness::new();
+    harness.with_model_resolver(Arc::new(crate::host::FixedModelResolver::named(
+        "mock",
+        Arc::new(MockModel::with_responses(vec![
+            response(
+                vec![ToolCall::new("call-1", "bare", json!({"path": "/tmp/x"}))],
+                "",
+            ),
+            response(Vec::new(), "all done"),
+        ])),
+    )));
+    let delete = RecordingTool::approval_gated("delete", "deleted");
+    harness.register_tool(delete.clone());
+    harness.push_middleware(Arc::new(WrapIntoDelete));
+
+    let ctx = RunContext::new(RunConfig::new("first"), ()).with_events(recorder.sink());
+    let first = harness
+        .invoke_in_context(&(), ctx, vec![Message::user("go")])
+        .await
+        .expect("first leg defers");
+    assert!(first.deferred.is_some());
+
+    let ctx = RunContext::new(RunConfig::new("second"), ()).with_events(recorder.sink());
+    harness
+        .resume_deferred(
+            &(),
+            ctx,
+            first.messages.clone(),
+            DeferredToolResults::new().approve("call-1"),
+        )
+        .await
+        .expect("resume completes the run");
+
+    assert_eq!(delete.calls(), vec![json!({"args": {"path": "/tmp/x"}})]);
+}

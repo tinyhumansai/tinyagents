@@ -831,7 +831,7 @@ impl<State: Send + Sync, Ctx: Send + Sync> AgentHarness<State, Ctx> {
         }
         // A hook that renamed the call rewrote its arguments for the new name.
         let request_arguments = if call.name == model_name {
-            model_arguments
+            model_arguments.clone()
         } else {
             call.arguments.clone()
         };
@@ -1155,11 +1155,8 @@ impl<State: Send + Sync, Ctx: Send + Sync> AgentHarness<State, Ctx> {
         // yet approved. A call the resume path already approved
         // (`RunContext::is_call_approved`) goes straight through.
         if !ctx.is_call_approved(&call.id) {
-            let original = ToolCall::new(
-                call.id.clone(),
-                call.name.clone(),
-                request_arguments.clone(),
-            );
+            let original =
+                ToolCall::new(call.id.clone(), model_name.clone(), model_arguments.clone());
             if crate::tool::is_external_tool(tool.as_ref()) {
                 ctx.limits.rollback_tool_calls(1);
                 return Ok(ResolvedToolCall::Deferred(DeferredRequest::external(
