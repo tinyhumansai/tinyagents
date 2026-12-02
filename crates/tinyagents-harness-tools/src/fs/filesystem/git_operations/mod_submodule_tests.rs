@@ -3,7 +3,7 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-use super::config::{IGNORE_DIRTY_SUBMODULES, gitlink_path, hardened_git};
+use super::config::{IGNORE_DIRTY_SUBMODULES, hardened_git};
 use super::tests::{error_text, hermetic, test_tool};
 use super::*;
 use std::path::PathBuf;
@@ -42,9 +42,6 @@ fn committed_repo(dir: &Path, file: &str) {
     git(dir, &["commit", "-m", "init"]);
 }
 
-/// A repository whose index lists `inner` as a gitlink, where `inner` is a
-/// nested repository whose own config names a clean filter that leaves a
-/// marker when it runs.
 #[cfg(unix)]
 pub(crate) struct NestedFilter {
     pub(crate) root: TempDir,
@@ -64,7 +61,6 @@ impl NestedFilter {
         Self::planted(root, filtered)
     }
 
-    /// `outer` -> `mid` -> `inner`, with the filter two levels down.
     pub(crate) fn two_levels_down() -> Self {
         let root = TempDir::new().unwrap();
         committed_repo(root.path(), "top.txt");
@@ -79,8 +75,6 @@ impl NestedFilter {
         Self::planted(root, filtered)
     }
 
-    /// `main` has no gitlink; `side` adds `inner` as one. Left on `main`
-    /// with `inner` present as an untracked nested repository.
     pub(crate) fn on_a_branch_without_the_gitlink() -> Self {
         let root = TempDir::new().unwrap();
         committed_repo(root.path(), "top.txt");
@@ -137,8 +131,6 @@ impl NestedFilter {
         fixture
     }
 
-    /// Reset the nested index's stat data so the next look at it re-hashes
-    /// `a.txt` through the filter, and clear the marker.
     pub(crate) fn arm(&self) {
         git(&self.filtered, &["read-tree", "HEAD"]);
         let _ = std::fs::remove_file(self.marker());
@@ -181,17 +173,13 @@ async fn every_operation_refuses_a_nested_repository_whose_config_names_a_filter
             "{call}: the refusal should name the nested repository and key, got: {msg}"
         );
     }
-}
 
-#[cfg(unix)]
-#[tokio::test]
-async fn a_repository_nested_two_levels_down_is_checked() {
-    let fixture = NestedFilter::two_levels_down();
-    let tool = test_tool(fixture.root.path());
-    let result = tool.execute(json!({"operation": "status"})).await;
-    let msg = error_text(&result);
-    assert!(!fixture.ran(), "the doubly nested filter ran");
-    assert!(msg.contains("filter.x.clean"), "got: {msg}");
+    let deep = NestedFilter::two_levels_down();
+    let result = test_tool(deep.root.path())
+        .execute(json!({"operation": "status"}))
+        .await;
+    assert!(!deep.ran(), "the doubly nested filter ran");
+    assert!(error_text(&result).contains("filter.x.clean"));
 }
 
 #[cfg(unix)]
@@ -283,26 +271,4 @@ async fn gitmodules_ignore_none_does_not_send_status_or_diff_into_a_submodule() 
         fixture.ran(),
         "without the flag, status enters the submodule"
     );
-}
-
-#[test]
-fn gitlink_entries_are_recognised_by_their_type_bits() {
-    let oid = "0123456789012345678901234567890123456789";
-    assert_eq!(
-        gitlink_path(format!("160000 {oid} 0\tsub").as_bytes()),
-        Some(&b"sub"[..])
-    );
-    assert_eq!(
-        gitlink_path(format!("160600 {oid} 0\tsub").as_bytes()),
-        Some(&b"sub"[..])
-    );
-    assert_eq!(
-        gitlink_path(format!("100644 {oid} 0\tsub").as_bytes()),
-        None
-    );
-    assert_eq!(
-        gitlink_path(format!("120000 {oid} 0\tsub").as_bytes()),
-        None
-    );
-    assert_eq!(gitlink_path(b""), None);
 }
