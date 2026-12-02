@@ -287,3 +287,21 @@ async fn a_worktree_scoped_command_key_is_refused() {
 
     assert!(out.contains("fsmonitor"), "got: {out}");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_nested_repository_whose_config_names_a_filter_is_refused() {
+    use crate::fs::filesystem::git_operations::submodule_tests::NestedFilter;
+    let fixture = NestedFilter::new();
+    fixture.arm();
+    let result = WorkspaceStateTool::new(fixture.root.path().to_path_buf())
+        .execute(json!({}))
+        .await
+        .unwrap();
+    assert!(!fixture.ran(), "the nested filter ran");
+    assert!(
+        result.output().contains("filter.x.clean"),
+        "{}",
+        result.output()
+    );
+}

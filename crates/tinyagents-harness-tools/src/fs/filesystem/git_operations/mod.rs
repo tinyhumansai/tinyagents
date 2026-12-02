@@ -4,13 +4,16 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tinytools::ToolRunContext;
-use tinytools::{Tool, ToolCallOptions, ToolResult};
+use tinytools::{PermissionLevel, Tool, ToolCallOptions, ToolResult};
 
 pub(crate) mod config;
 mod render;
 
 pub use self::config::shell_git_env;
-use self::config::{disallowed_config_refusal, first_disallowed_repo_config_key, hardened_git};
+use self::config::{
+    IGNORE_DIRTY_SUBMODULES, disallowed_config_refusal, first_disallowed_repo_config_key,
+    hardened_git, run_vetted_git,
+};
 use self::render::{render_branch_markdown, render_log_markdown, render_status_markdown};
 
 /// Git operations tool for structured repository management.
@@ -80,33 +83,18 @@ impl GitOperationsTool {
         Ok(result)
     }
 
-    /// Check if an operation requires write access
-    fn requires_write_access(&self, operation: &str) -> bool {
-        matches!(
-            operation,
-            "commit" | "add" | "checkout" | "stash" | "reset" | "revert"
-        )
-    }
-
-    /// Check if an operation is read-only
-    #[allow(dead_code)] // exercised by the tests; kept with `requires_write_access`
-    fn is_read_only(&self, operation: &str) -> bool {
-        matches!(
-            operation,
-            "status" | "diff" | "log" | "show" | "branch" | "rev-parse"
-        )
+    /// Whether this call may change the repository or working tree. Anything
+    /// not known to be a read, including an unknown operation, counts as one.
+    fn is_write_call(args: &serde_json::Value) -> bool {
+        match args.get("operation").and_then(|v| v.as_str()) {
+            Some("status" | "diff" | "log" | "branch") => false,
+            Some("stash") => args.get("action").and_then(|v| v.as_str()) != Some("list"),
+            _ => true,
+        }
     }
 
     async fn run_git_command_in(&self, cwd: &Path, args: &[&str]) -> anyhow::Result<String> {
-        if let Some(key) = first_disallowed_repo_config_key(cwd).await? {
-            tracing::debug!(
-                "[git_operations] refusing to run git: dir={}, disallowed_config_key={key}",
-                cwd.display()
-            );
-            anyhow::bail!("{}", disallowed_config_refusal(cwd, &key))
-        }
-
-        let output = hardened_git(cwd).args(args).output().await?;
+        let output = run_vetted_git(cwd, args).await?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -118,7 +106,15 @@ impl GitOperationsTool {
 
     async fn git_status(&self, cwd: &Path, _args: serde_json::Value) -> anyhow::Result<ToolResult> {
         let output = self
-            .run_git_command_in(cwd, &["status", "--porcelain=2", "--branch"])
+            .run_git_command_in(
+                cwd,
+                &[
+                    "status",
+                    "--porcelain=2",
+                    "--branch",
+                    IGNORE_DIRTY_SUBMODULES,
+                ],
+            )
             .await?;
 
         // Parse git status output into structured format
@@ -188,7 +184,13 @@ impl GitOperationsTool {
         // `--no-textconv` it did not. `hardened_git`'s `-c` list cannot close
         // this — driver names are arbitrary, so there is no finite set of keys
         // to neutralise, and the suppression has to be a command flag.
-        let mut git_args = vec!["diff", "--no-ext-diff", "--no-textconv", "--unified=3"];
+        let mut git_args = vec![
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            IGNORE_DIRTY_SUBMODULES,
+            "--unified=3",
+        ];
         if cached {
             git_args.push("--cached");
         }
@@ -408,9 +410,12 @@ impl GitOperationsTool {
         if branch_name.contains('@') || branch_name.contains('^') || branch_name.contains('~') {
             anyhow::bail!("Branch name contains invalid characters");
         }
+        if branch_name.starts_with('-') {
+            anyhow::bail!("Invalid branch specification");
+        }
 
         let output = self
-            .run_git_command_in(cwd, &["checkout", branch_name])
+            .run_git_command_in(cwd, &["checkout", "--quiet", branch_name, "--"])
             .await;
 
         match output {
@@ -432,7 +437,10 @@ impl GitOperationsTool {
                 self.run_git_command_in(cwd, &["stash", "push", "-m", "auto-stash"])
                     .await
             }
-            "pop" => self.run_git_command_in(cwd, &["stash", "pop"]).await,
+            "pop" => self
+                .run_git_command_in(cwd, &["stash", "pop", "--quiet"])
+                .await
+                .map(|_| "Applied and dropped the latest stash.".to_string()),
             "list" => self.run_git_command_in(cwd, &["stash", "list"]).await,
             "drop" => {
                 let index_raw = args
@@ -520,8 +528,15 @@ impl Tool for GitOperationsTool {
     /// log/branch) never prompt. In Full, writes run; read-only is blocked in
     /// `execute` via the existing `can_act()` / autonomy check.
     fn external_effect_with_args(&self, args: &serde_json::Value) -> bool {
-        let operation = args.get("operation").and_then(|v| v.as_str()).unwrap_or("");
-        self.requires_write_access(operation) && self.gate.write_needs_approval()
+        Self::is_write_call(args) && self.gate.write_needs_approval()
+    }
+
+    fn permission_level_with_args(&self, args: &serde_json::Value) -> PermissionLevel {
+        if Self::is_write_call(args) {
+            PermissionLevel::Write
+        } else {
+            PermissionLevel::ReadOnly
+        }
     }
 
     async fn execute_with_options(
@@ -608,7 +623,7 @@ impl GitOperationsTool {
         }
 
         // Check autonomy level for write operations
-        if self.requires_write_access(operation) {
+        if Self::is_write_call(&args) {
             if !self.gate.can_act() {
                 return Ok(ToolResult::error(
                     "[policy-blocked] Action blocked: git write operations require higher autonomy level",
@@ -651,6 +666,9 @@ mod ops_tests;
 #[cfg(test)]
 #[path = "render_tests.rs"]
 mod render_tests;
+#[cfg(test)]
+#[path = "mod_submodule_tests.rs"]
+pub(crate) mod submodule_tests;
 #[cfg(test)]
 #[path = "mod_tests.rs"]
 mod tests;

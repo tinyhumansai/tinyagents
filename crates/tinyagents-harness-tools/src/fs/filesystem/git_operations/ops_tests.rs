@@ -366,3 +366,41 @@ async fn the_execute_wrappers_agree_and_honour_a_workspace_descriptor() {
         .unwrap();
     assert!(!with_context.is_error, "{}", with_context.output());
 }
+
+#[tokio::test]
+async fn checkout_takes_only_a_branch_name() {
+    let tmp = repo_with_commit();
+    std::fs::write(tmp.path().join("a.txt"), "edited\n").unwrap();
+    let tool = test_tool(tmp.path());
+
+    for token in [".", "a.txt", "-f", "--orphan=x", "--detach"] {
+        let result = tool
+            .execute(json!({"operation": "checkout", "branch": token}))
+            .await;
+        assert!(
+            result.is_err() || result.unwrap().is_error,
+            "`{token}` was accepted as a branch"
+        );
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("a.txt")).unwrap(),
+            "edited\n",
+            "`{token}` discarded an uncommitted edit"
+        );
+    }
+    let branch = run(&tool, json!({"operation": "branch"})).await;
+    assert!(
+        branch.output().contains("\"current\": \"main\""),
+        "{}",
+        branch.output()
+    );
+}
+
+#[tokio::test]
+async fn stash_pop_reports_a_fixed_line() {
+    let tmp = repo_with_commit();
+    let tool = test_tool(tmp.path());
+    std::fs::write(tmp.path().join("a.txt"), "dirty\n").unwrap();
+    run(&tool, json!({"operation": "stash", "action": "push"})).await;
+    let pop = run(&tool, json!({"operation": "stash", "action": "pop"})).await;
+    assert_eq!(pop.output(), "Applied and dropped the latest stash.");
+}
