@@ -386,9 +386,7 @@ async fn first_key_outside_allowlist(
     Ok(None)
 }
 
-/// Passed to `status` and `diff` so a submodule is compared by its checked-out
-/// commit without running git inside it. A `.gitmodules` `ignore` setting
-/// outranks `-c diff.ignoreSubmodules`, but not this flag.
+/// Makes `status` and `diff` compare submodules by commit without running git inside them.
 pub(crate) const IGNORE_DIRTY_SUBMODULES: &str = "--ignore-submodules=dirty";
 
 /// Run `git <args>` in `dir` through [`hardened_git`], after checking the
@@ -397,31 +395,22 @@ pub(crate) async fn run_vetted_git(
     dir: &Path,
     args: &[&str],
 ) -> anyhow::Result<std::process::Output> {
-    if let Some(key) = first_disallowed_repo_config_key(dir).await? {
+    let refused = match first_disallowed_repo_config_key(dir).await? {
+        Some(key) => Some((dir.to_path_buf(), key)),
+        None => first_disallowed_submodule_config_key(dir).await?,
+    };
+    if let Some((repo, key)) = refused {
         tracing::debug!(
-            "[git_operations] refusing to run git: dir={}, disallowed_config_key={key}",
-            dir.display()
-        );
-        anyhow::bail!("{}", disallowed_config_refusal(dir, &key))
-    }
-    if let Some((submodule, key)) = first_disallowed_submodule_config_key(dir).await? {
-        tracing::debug!(
-            "[git_operations] refusing to run git: dir={}, submodule={}, disallowed_config_key={key}",
+            "[git_operations] refusing to run git: dir={}, repo={}, disallowed_config_key={key}",
             dir.display(),
-            submodule.display()
+            repo.display()
         );
-        anyhow::bail!("{}", disallowed_config_refusal(&submodule, &key))
+        anyhow::bail!("{}", disallowed_config_refusal(&repo, &key))
     }
     Ok(hardened_git(dir).args(args).output().await?)
 }
 
-/// Returns the first populated submodule under `dir`, at any depth, whose
-/// config sets a key outside [`ALLOWED_REPO_CONFIG`], together with that key.
-///
-/// `status`, `diff`, `add`, `commit` and others run git inside each populated
-/// submodule, which reads that submodule's own config. `core.worktree` is also
-/// allowed there because `git submodule` writes it; a submodule whose working
-/// tree is not its own directory is refused.
+/// The first populated submodule, at any depth, whose config sets a key outside the allowlist.
 pub(crate) async fn first_disallowed_submodule_config_key(
     dir: &Path,
 ) -> anyhow::Result<Option<(PathBuf, String)>> {
@@ -498,7 +487,7 @@ async fn populated_gitlinks(repo: &Path) -> anyhow::Result<Vec<PathBuf>> {
 }
 
 /// The path of an `ls-files --stage` entry whose mode has the gitlink type.
-pub(crate) fn gitlink_path(entry: &[u8]) -> Option<&[u8]> {
+fn gitlink_path(entry: &[u8]) -> Option<&[u8]> {
     let tab = entry.iter().position(|&b| b == b'\t')?;
     let mode = std::str::from_utf8(&entry[..tab]).ok()?.split(' ').next()?;
     let mode = u32::from_str_radix(mode, 8).ok()?;
