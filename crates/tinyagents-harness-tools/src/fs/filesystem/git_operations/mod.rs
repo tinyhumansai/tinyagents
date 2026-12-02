@@ -4,7 +4,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tinytools::ToolRunContext;
-use tinytools::{Tool, ToolCallOptions, ToolResult};
+use tinytools::{PermissionLevel, Tool, ToolCallOptions, ToolResult};
 
 pub(crate) mod config;
 mod render;
@@ -83,21 +83,14 @@ impl GitOperationsTool {
         Ok(result)
     }
 
-    /// Check if an operation requires write access
-    fn requires_write_access(&self, operation: &str) -> bool {
-        matches!(
-            operation,
-            "commit" | "add" | "checkout" | "stash" | "reset" | "revert"
-        )
-    }
-
-    /// Check if an operation is read-only
-    #[allow(dead_code)] // exercised by the tests; kept with `requires_write_access`
-    fn is_read_only(&self, operation: &str) -> bool {
-        matches!(
-            operation,
-            "status" | "diff" | "log" | "show" | "branch" | "rev-parse"
-        )
+    /// Whether this call may change the repository or working tree. Anything
+    /// not known to be a read, including an unknown operation, counts as one.
+    fn is_write_call(args: &serde_json::Value) -> bool {
+        match args.get("operation").and_then(|v| v.as_str()) {
+            Some("status" | "diff" | "log" | "branch") => false,
+            Some("stash") => args.get("action").and_then(|v| v.as_str()) != Some("list"),
+            _ => true,
+        }
     }
 
     async fn run_git_command_in(&self, cwd: &Path, args: &[&str]) -> anyhow::Result<String> {
@@ -535,8 +528,15 @@ impl Tool for GitOperationsTool {
     /// log/branch) never prompt. In Full, writes run; read-only is blocked in
     /// `execute` via the existing `can_act()` / autonomy check.
     fn external_effect_with_args(&self, args: &serde_json::Value) -> bool {
-        let operation = args.get("operation").and_then(|v| v.as_str()).unwrap_or("");
-        self.requires_write_access(operation) && self.gate.write_needs_approval()
+        Self::is_write_call(args) && self.gate.write_needs_approval()
+    }
+
+    fn permission_level_with_args(&self, args: &serde_json::Value) -> PermissionLevel {
+        if Self::is_write_call(args) {
+            PermissionLevel::Write
+        } else {
+            PermissionLevel::ReadOnly
+        }
     }
 
     async fn execute_with_options(
@@ -623,7 +623,7 @@ impl GitOperationsTool {
         }
 
         // Check autonomy level for write operations
-        if self.requires_write_access(operation) {
+        if Self::is_write_call(&args) {
             if !self.gate.can_act() {
                 return Ok(ToolResult::error(
                     "[policy-blocked] Action blocked: git write operations require higher autonomy level",

@@ -6,6 +6,7 @@ use super::config::NULL_CONFIG_PATH;
 use super::*;
 use crate::fs::filesystem::test_support::{AutonomyLevel, TestGate, WorkspaceContext};
 use tempfile::TempDir;
+use tinytools::PermissionLevel;
 
 pub(super) fn test_tool(dir: &std::path::Path) -> GitOperationsTool {
     let security = TestGate::with(dir.to_path_buf(), AutonomyLevel::Supervised, 1_000_000);
@@ -112,42 +113,68 @@ fn git_resolves_cwd_from_workspace_descriptor() {
     );
 }
 
-#[test]
-fn requires_write_detection() {
-    let tmp = TempDir::new().unwrap();
-    let tool = test_tool(tmp.path());
-
-    assert!(tool.requires_write_access("commit"));
-    assert!(tool.requires_write_access("add"));
-    assert!(tool.requires_write_access("checkout"));
-
-    assert!(!tool.requires_write_access("status"));
-    assert!(!tool.requires_write_access("diff"));
-    assert!(!tool.requires_write_access("log"));
+fn call(operation: &str) -> serde_json::Value {
+    json!({ "operation": operation })
 }
 
 #[test]
-fn branch_is_not_write_gated() {
+fn write_operations_declare_write_per_call() {
     let tmp = TempDir::new().unwrap();
     let tool = test_tool(tmp.path());
-
-    // Branch listing is read-only; it must not require write access
-    assert!(!tool.requires_write_access("branch"));
-    assert!(tool.is_read_only("branch"));
+    for args in [
+        call("commit"),
+        call("add"),
+        call("checkout"),
+        call("stash"),
+        json!({"operation": "stash", "action": "push"}),
+        json!({"operation": "stash", "action": "pop"}),
+        json!({"operation": "stash", "action": "drop"}),
+        call("reset"),
+        call("no-such-operation"),
+        json!({}),
+    ] {
+        assert_eq!(
+            tool.permission_level_with_args(&args),
+            PermissionLevel::Write,
+            "{args}"
+        );
+        assert!(tool.external_effect_with_args(&args), "{args}");
+    }
 }
 
 #[test]
-fn is_read_only_detection() {
+fn read_operations_declare_read_only_per_call() {
     let tmp = TempDir::new().unwrap();
     let tool = test_tool(tmp.path());
+    for args in [
+        call("status"),
+        call("diff"),
+        call("log"),
+        call("branch"),
+        json!({"operation": "stash", "action": "list"}),
+    ] {
+        assert_eq!(
+            tool.permission_level_with_args(&args),
+            PermissionLevel::ReadOnly,
+            "{args}"
+        );
+        assert!(!tool.external_effect_with_args(&args), "{args}");
+    }
+    assert_eq!(tool.permission_level(), PermissionLevel::ReadOnly);
+}
 
-    assert!(tool.is_read_only("status"));
-    assert!(tool.is_read_only("diff"));
-    assert!(tool.is_read_only("log"));
-    assert!(tool.is_read_only("branch"));
+#[tokio::test]
+async fn stash_list_is_allowed_in_readonly_mode() {
+    let tmp = TempDir::new().unwrap();
+    init_git_repo(tmp.path());
+    let security = TestGate::with(tmp.path().to_path_buf(), AutonomyLevel::ReadOnly, 1_000_000);
+    let tool = GitOperationsTool::new(security, tmp.path().to_path_buf());
 
-    assert!(!tool.is_read_only("commit"));
-    assert!(!tool.is_read_only("add"));
+    let result = tool
+        .execute(json!({"operation": "stash", "action": "list"}))
+        .await
+        .unwrap();
+    assert!(!result.is_error, "{}", result.output());
 }
 
 #[tokio::test]
@@ -268,20 +295,6 @@ fn sanitize_git_allows_other_flags() {
     assert!(tool.sanitize_git_args("--follow").is_ok());
     assert!(tool.sanitize_git_args("-p").is_ok());
     assert!(tool.sanitize_git_args("-n5").is_ok());
-}
-
-// ── requires_write_access completeness ────────────────────────────────────
-
-#[test]
-fn requires_write_access_covers_all_write_ops() {
-    let tmp = TempDir::new().unwrap();
-    let tool = test_tool(tmp.path());
-    for op in ["commit", "add", "checkout", "stash", "reset", "revert"] {
-        assert!(
-            tool.requires_write_access(op),
-            "'{op}' should require write access"
-        );
-    }
 }
 
 // ── schema validation ─────────────────────────────────────────────────────
