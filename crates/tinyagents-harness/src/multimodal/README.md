@@ -151,6 +151,15 @@ for CRC validation under a cumulative expansion cap; TAR.GZ is inflated once
 under a stream-byte cap. GNU/PAX extension records are listed as `Other`
 rather than interpreted into potentially unbounded names.
 
+ZIP names are decoded by their declared encoding where the format declares
+one. An entry flagged UTF-8 (general-purpose bit 11) whose name is not valid
+UTF-8 is malformed and returns `ArchiveError::Invalid`. A CRC-matching Info-ZIP
+Unicode Path field with UTF-8 content supplies the name. Unflagged names are read as UTF-8 when the bytes are
+valid UTF-8, else as CP437, so they can differ from a strict CP437 reading
+(`c3 a9` lists as `é`, not `├⌐`). Names are untrusted display text and are
+never used as paths, so the likelier reading is preferred. TAR names are
+decoded as lossy UTF-8.
+
 Limits cap input bytes, entry count, individual and aggregate UTF-8 name bytes,
 and decompressed bytes. Exhaustion returns `truncation` with the applicable
 reason; malformed headers/CRC/streams return `ArchiveError`. A TAR/TAR.GZ

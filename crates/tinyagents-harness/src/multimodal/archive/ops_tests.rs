@@ -471,3 +471,85 @@ fn footer_signature_in_valid_zip_comment_is_conservatively_rejected() {
     assert!(zip::ZipArchive::new(Cursor::new(&bytes)).is_ok());
     assert!(inspect_archive(&bytes, ArchiveFormat::Zip, &ArchiveLimits::default()).is_err());
 }
+
+/// Bit 11 of the general-purpose flags: the entry's name is UTF-8.
+const UTF8_FLAG: u16 = 1 << 11;
+
+/// A one-entry ZIP whose name is `raw` in both headers, with bit 11 set or
+/// cleared. `ZipWriter` only writes names it encoded itself, so the fixture
+/// writes a same-length placeholder and patches it.
+fn zip_with_raw_name(raw: &[u8], utf8_flag: bool) -> Vec<u8> {
+    let placeholder = "n".repeat(raw.len());
+    let mut bytes = zip_fixture(&[(&placeholder, b"data")]);
+    for (signature, flags_at, name_at) in [(b"PK\x03\x04", 6, 30), (b"PK\x01\x02", 8, 46)] {
+        let start = bytes.windows(4).position(|w| w == signature).unwrap();
+        let flags_range = start + flags_at..start + flags_at + 2;
+        let mut flags = u16::from_le_bytes(bytes[flags_range.clone()].try_into().unwrap());
+        if utf8_flag {
+            flags |= UTF8_FLAG;
+        } else {
+            flags &= !UTF8_FLAG;
+        }
+        bytes[flags_range].copy_from_slice(&flags.to_le_bytes());
+        let name_range = start + name_at..start + name_at + raw.len();
+        assert_eq!(&bytes[name_range.clone()], placeholder.as_bytes());
+        bytes[name_range].copy_from_slice(raw);
+    }
+    bytes
+}
+
+fn zip_names(bytes: &[u8]) -> Result<Vec<String>, ArchiveError> {
+    inspect_archive(bytes, ArchiveFormat::Zip, &ArchiveLimits::default())
+        .map(|list| list.entries.into_iter().map(|entry| entry.name).collect())
+}
+
+#[test]
+fn utf8_flagged_zip_name_must_be_valid_utf8() {
+    // zip 9's `ZipFile::name()` lists this under a CP437 guess; the refusal
+    // comes from checking the declared encoding.
+    let bytes = zip_with_raw_name(b"\xffbad.txt", true);
+    let mut archive = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+    assert!(archive.by_index(0).unwrap().name().is_ok());
+    assert!(matches!(zip_names(&bytes), Err(ArchiveError::Invalid(_))));
+    let bytes = zip_with_raw_name("\u{e9}.txt".as_bytes(), true);
+    assert_eq!(zip_names(&bytes).unwrap(), ["\u{e9}.txt"]);
+}
+
+#[test]
+fn unflagged_zip_names_prefer_utf8_then_fall_back_to_cp437() {
+    // Valid UTF-8 without bit 11 reads as UTF-8: `c3 a9` is "é", where zip 2
+    // listed the CP437 reading "├⌐".
+    let bytes = zip_with_raw_name(b"\xc3\xa9.txt", false);
+    assert_eq!(zip_names(&bytes).unwrap(), ["\u{e9}.txt"]);
+    // Bytes that are not UTF-8 keep the CP437 reading (0x82 is "é").
+    let bytes = zip_with_raw_name(b"\x82.txt", false);
+    assert_eq!(zip_names(&bytes).unwrap(), ["\u{e9}.txt"]);
+}
+
+#[test]
+fn unicode_path_field_supplies_the_name_of_an_unflagged_entry() {
+    // The reader replaces the raw name with a CRC-matching Unicode Path field
+    // and marks it UTF-8; that name is valid and must not refuse the archive.
+    let raw = b"\xffbad.txt";
+    let bytes = zip_with_raw_name(raw, false);
+    let end = bytes.len() - 22;
+    let size = u32::from_le_bytes(bytes[end + 12..end + 16].try_into().unwrap()) as usize;
+    let central = end - size;
+    let mut crc = flate2::Crc::new();
+    crc.update(raw);
+    let content = "\u{e9}.txt".as_bytes();
+    let mut extra = Vec::new();
+    extra.extend_from_slice(&0x7075u16.to_le_bytes());
+    extra.extend_from_slice(&((5 + content.len()) as u16).to_le_bytes());
+    extra.push(1);
+    extra.extend_from_slice(&crc.sum().to_le_bytes());
+    extra.extend_from_slice(content);
+    let mut unicode = bytes.clone();
+    let field = central + 46 + raw.len();
+    unicode.splice(field..field, extra.iter().copied());
+    unicode[central + 30..central + 32].copy_from_slice(&(extra.len() as u16).to_le_bytes());
+    let new_end = end + extra.len();
+    unicode[new_end + 12..new_end + 16]
+        .copy_from_slice(&((size + extra.len()) as u32).to_le_bytes());
+    assert_eq!(zip_names(&unicode).unwrap(), ["\u{e9}.txt"]);
+}

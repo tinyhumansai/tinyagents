@@ -60,6 +60,36 @@ fn add_entry(
     true
 }
 
+/// General-purpose flag bit 11 (APPNOTE 4.4.4, "language encoding"): the name
+/// and comment are UTF-8. The zip crate does not export its flag enum.
+const ZIP_UTF8_FLAG: u16 = 1 << 11;
+
+/// The displayed name of a ZIP entry.
+///
+/// An entry flagged UTF-8 (bit 11) must carry a valid UTF-8 name, or the
+/// archive is malformed and is refused; `ZipFile::name()` alone would fall
+/// back to CP437 and list a guessed name. A CRC-matching Info-ZIP Unicode Path
+/// field with UTF-8 content replaces the raw name and sets bit 11 when read, so
+/// it always passes; one with other content is ignored by the reader.
+///
+/// Names without bit 11 are decoded as zip 9 decodes them: as UTF-8 when the
+/// bytes are valid UTF-8, else as CP437. zip 2 always used CP437 for them, so a
+/// name stored as `c3 a9` is now listed as `é` rather than `├⌐`. The listing is
+/// untrusted display text for admission and is never used as a path, so the
+/// more likely reading wins over a CP437-faithful one.
+fn zip_entry_name<R: Read + ?Sized>(
+    file: &zip::read::ZipFile<'_, R>,
+) -> Result<String, ArchiveError> {
+    if file.flags().as_u16() & ZIP_UTF8_FLAG != 0 && std::str::from_utf8(file.name_raw()).is_err() {
+        return Err(ArchiveError::Invalid(
+            "ZIP entry name is flagged UTF-8 but is not valid UTF-8".to_string(),
+        ));
+    }
+    file.name()
+        .map(|name| name.into_owned())
+        .map_err(|e| ArchiveError::Invalid(e.to_string()))
+}
+
 fn inspect_zip(bytes: &[u8], limits: &ArchiveLimits) -> Result<ArchiveListing, ArchiveError> {
     if let Some(reason) = zip_preflight(bytes)? {
         return Ok(ArchiveListing {
@@ -93,12 +123,7 @@ fn inspect_zip(bytes: &[u8], limits: &ArchiveLimits) -> Result<ArchiveListing, A
         if !add_entry(
             &mut list,
             ArchiveEntry {
-                // zip 9 reports a name it cannot decode instead of guessing; an
-                // entry whose name cannot be read refuses the archive.
-                name: file
-                    .name()
-                    .map_err(|e| ArchiveError::Invalid(e.to_string()))?
-                    .into_owned(),
+                name: zip_entry_name(&file)?,
                 kind,
                 declared_size: size,
             },
