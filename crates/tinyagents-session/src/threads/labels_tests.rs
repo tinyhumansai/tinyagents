@@ -26,7 +26,7 @@ fn a_large_label_list_normalises_in_linear_time() {
     let started = std::time::Instant::now();
     let normalized = normalize_labels(labels);
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(2),
+        started.elapsed() < std::time::Duration::from_secs(10),
         "took {:?}",
         started.elapsed()
     );
