@@ -335,6 +335,29 @@ pub(crate) struct TurnContext<'a> {
     pub mcp_provider: Option<Arc<dyn McpEndpointProvider>>,
 }
 
+fn create_scratch_dir() -> std::io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("openhuman-cc-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder.tempdir()
+}
+
+fn write_owner_only(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(contents)
+}
+
 /// Write a CC `--mcp-config` JSON pointing at OpenHuman's in-process HTTP MCP
 /// server (running in the unjailed core). CC connects over loopback, so the
 /// MCP server is NOT a child of the sandboxed `claude` and keeps full access
@@ -360,9 +383,11 @@ fn write_mcp_http_config(
             }
         }
     });
-    std::fs::write(
+    write_owner_only(
         &path,
-        serde_json::to_string_pretty(&cfg).unwrap_or_default(),
+        serde_json::to_string_pretty(&cfg)
+            .unwrap_or_default()
+            .as_bytes(),
     )?;
     Ok(path)
 }
@@ -416,7 +441,7 @@ fn append_system_prompt_args(
         path.display(),
         prompt.len()
     );
-    if let Err(error) = std::fs::write(&path, prompt) {
+    if let Err(error) = write_owner_only(&path, prompt.as_bytes()) {
         tracing::warn!(
             "[claude-code][driver] append-system-prompt file write failed path={} error={}",
             path.display(),
@@ -453,10 +478,7 @@ pub(crate) async fn run_turn(ctx: TurnContext<'_>) -> anyhow::Result<ChatRespons
 
     // Set up a per-turn scratch dir for --mcp-config and any other transient
     // state. Best-effort cleanup at end of turn.
-    let scratch = tempfile::Builder::new()
-        .prefix("openhuman-cc-")
-        .tempdir()
-        .map_err(|e| anyhow::anyhow!("create scratch dir: {e}"))?;
+    let scratch = create_scratch_dir().map_err(|e| anyhow::anyhow!("create scratch dir: {e}"))?;
     // Point CC at OpenHuman's in-process HTTP MCP server (unjailed core), so
     // the memory bridge survives CC's `.openhuman` jail deny.
     let mut mcp_config_path: Option<PathBuf> = None;

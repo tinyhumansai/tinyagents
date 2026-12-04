@@ -54,15 +54,15 @@ const KNOWN_GENERIC_CLAUDE_CODE_CHAT_MESSAGE_DEBT: &[(&str, usize)] = &[
     ),
     (
         "crates/tinyagents-harness/src/providers/claude_code/driver_tests.rs",
-        483,
+        507,
     ),
     (
         "crates/tinyagents-harness/src/providers/claude_code/driver_tests.rs",
-        672,
+        696,
     ),
     (
         "crates/tinyagents-harness/src/providers/claude_code/driver_tests.rs",
-        741,
+        765,
     ),
     (
         "crates/tinyagents-harness/src/providers/claude_code/input_builder.rs",
