@@ -47,3 +47,10 @@ async fn invalid_bytes_inside_the_kept_prefix_are_replaced() {
     assert_eq!(body.text, "a\u{fffd}b");
     assert!(!body.truncated);
 }
+
+#[tokio::test]
+async fn an_incomplete_suffix_after_invalid_bytes_is_dropped() {
+    let body = read_from(b"\xffa\xc3\xa9z", 3).await;
+    assert_eq!(body.text, "\u{fffd}a");
+    assert!(body.truncated);
+}

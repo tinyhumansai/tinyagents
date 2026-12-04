@@ -24,11 +24,17 @@ pub(super) async fn read_capped(
         }
         bytes.extend_from_slice(&chunk);
     }
-    if truncated
-        && let Err(e) = std::str::from_utf8(&bytes)
-        && e.error_len().is_none()
-    {
-        bytes.truncate(e.valid_up_to());
+    if truncated {
+        let mut start = 0;
+        while let Err(e) = std::str::from_utf8(&bytes[start..]) {
+            match e.error_len() {
+                Some(len) => start += e.valid_up_to() + len,
+                None => {
+                    bytes.truncate(start + e.valid_up_to());
+                    break;
+                }
+            }
+        }
     }
     Ok(CappedBody {
         text: String::from_utf8_lossy(&bytes).into_owned(),
