@@ -302,7 +302,7 @@ impl HttpRequestTool {
 
         let read_limit = self.max_response_size.saturating_mul(4);
         let response_text = match super::body::read_capped(response, read_limit).await {
-            Ok(body) => self.truncate_response(&body.text),
+            Ok(body) => self.truncate_response(&body.text, body.truncated),
             Err(e) => format!("[Failed to read response body: {e}]"),
         };
 
@@ -327,8 +327,8 @@ impl HttpRequestTool {
         }
     }
 
-    fn truncate_response(&self, text: &str) -> String {
-        if text.len() > self.max_response_size {
+    fn truncate_response(&self, text: &str, cut_short: bool) -> String {
+        if cut_short || text.len() > self.max_response_size {
             let mut truncated = text
                 .chars()
                 .take(self.max_response_size)

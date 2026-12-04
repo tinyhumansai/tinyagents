@@ -146,7 +146,7 @@ async fn execute_blocked_under_local_only_privacy_mode() {
 fn truncate_response_within_limit() {
     let tool = test_tool(vec!["example.com"]);
     let text = "hello world";
-    assert_eq!(tool.truncate_response(text), "hello world");
+    assert_eq!(tool.truncate_response(text, false), "hello world");
 }
 
 #[test]
@@ -159,7 +159,7 @@ fn truncate_response_over_limit() {
         DEFAULT_LIMITS,
     );
     let text = "hello world this is long";
-    let truncated = tool.truncate_response(text);
+    let truncated = tool.truncate_response(text, false);
     assert!(truncated.len() <= 10 + 60);
     assert!(truncated.contains("[Response truncated"));
 }
@@ -692,5 +692,14 @@ async fn an_endless_body_stops_at_the_response_size_limit() {
             "a".repeat(1_000)
         )),
         "{text}"
+    );
+}
+
+#[test]
+fn a_body_cut_short_while_reading_keeps_the_marker() {
+    let tool = HttpRequestTool::new(TestNetGate::supervised(), vec![], 1, 30, DEFAULT_LIMITS);
+    assert_eq!(
+        tool.truncate_response("a", true),
+        "a\n\n... [Response truncated due to size limit] ..."
     );
 }
