@@ -161,6 +161,12 @@ impl tracing::field::Visit for FieldText<'_> {
 struct Recorder(std::sync::Arc<RecordedEvents>);
 
 impl tracing::Subscriber for Recorder {
+    fn register_callsite(
+        &self,
+        _: &'static tracing::Metadata<'static>,
+    ) -> tracing::subscriber::Interest {
+        tracing::subscriber::Interest::always()
+    }
     fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
         true
     }
@@ -183,6 +189,7 @@ fn the_question_text_is_not_logged() {
     let events = std::sync::Arc::new(RecordedEvents::default());
     let question = "Should I email my-private-contact about the diagnosis?";
     tracing::subscriber::with_default(Recorder(events.clone()), || {
+        tracing::callsite::rebuild_interest_cache();
         tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap()
