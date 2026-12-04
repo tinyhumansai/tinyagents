@@ -31,6 +31,7 @@
     clippy::unnecessary_wraps
 )]
 
+mod body;
 mod curl;
 mod gate;
 mod http_request;

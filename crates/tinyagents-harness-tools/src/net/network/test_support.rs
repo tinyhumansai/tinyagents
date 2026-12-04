@@ -174,3 +174,25 @@ pub fn pinned_to_local(url: &str) -> tinyagents_harness::url_guard::ValidatedUrl
         addrs: vec![std::net::SocketAddr::new(ip, port)],
     }
 }
+
+/// Serves one response whose body never ends: `content_type` headers, no
+/// `Content-Length`, then the same 64 KiB chunk until the client hangs up.
+/// Returns the URL to fetch.
+pub async fn serve_endless(content_type: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let head =
+        format!("HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nConnection: close\r\n\r\n");
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0u8; 8192];
+        let _ = socket.read(&mut buf).await;
+        if socket.write_all(head.as_bytes()).await.is_err() {
+            return;
+        }
+        let chunk = vec![b'a'; 64 * 1024];
+        while socket.write_all(&chunk).await.is_ok() {}
+    });
+    format!("http://{addr}/endless")
+}

@@ -146,7 +146,7 @@ async fn execute_blocked_under_local_only_privacy_mode() {
 fn truncate_response_within_limit() {
     let tool = test_tool(vec!["example.com"]);
     let text = "hello world";
-    assert_eq!(tool.truncate_response(text), "hello world");
+    assert_eq!(tool.truncate_response(text, false), "hello world");
 }
 
 #[test]
@@ -159,7 +159,7 @@ fn truncate_response_over_limit() {
         DEFAULT_LIMITS,
     );
     let text = "hello world this is long";
-    let truncated = tool.truncate_response(text);
+    let truncated = tool.truncate_response(text, false);
     assert!(truncated.len() <= 10 + 60);
     assert!(truncated.contains("[Response truncated"));
 }
@@ -668,5 +668,38 @@ async fn the_request_connects_to_the_pinned_address_and_keeps_the_host_name() {
             .to_ascii_lowercase()
             .contains(&format!("host: pinned.invalid:{}", addr.port())),
         "{request}"
+    );
+}
+
+#[tokio::test]
+async fn an_endless_body_stops_at_the_response_size_limit() {
+    let url = crate::net::network::test_support::serve_endless("text/plain").await;
+    let tool = HttpRequestTool::new(TestNetGate::supervised(), vec![], 1_000, 30, DEFAULT_LIMITS);
+    let result = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let response = tool
+            .execute_request(&pinned_to_local(&url), reqwest::Method::GET, vec![], None)
+            .await
+            .unwrap();
+        tool.format_response(response).await.unwrap()
+    })
+    .await
+    .expect("reading stops at the size limit instead of draining the body");
+    let text = result.text();
+    assert!(!result.is_error, "{text}");
+    assert!(
+        text.ends_with(&format!(
+            "{}\n\n... [Response truncated due to size limit] ...",
+            "a".repeat(1_000)
+        )),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_body_cut_short_while_reading_keeps_the_marker() {
+    let tool = HttpRequestTool::new(TestNetGate::supervised(), vec![], 1, 30, DEFAULT_LIMITS);
+    assert_eq!(
+        tool.truncate_response("a", true),
+        "a\n\n... [Response truncated due to size limit] ..."
     );
 }
