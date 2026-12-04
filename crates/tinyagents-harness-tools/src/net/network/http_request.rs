@@ -300,8 +300,9 @@ impl HttpRequestTool {
             .collect::<Vec<_>>()
             .join(", ");
 
-        let response_text = match response.text().await {
-            Ok(text) => self.truncate_response(&text),
+        let read_limit = self.max_response_size.saturating_mul(4);
+        let response_text = match super::body::read_capped(response, read_limit).await {
+            Ok(body) => self.truncate_response(&body.text),
             Err(e) => format!("[Failed to read response body: {e}]"),
         };
 

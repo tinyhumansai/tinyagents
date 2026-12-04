@@ -670,3 +670,27 @@ async fn the_request_connects_to_the_pinned_address_and_keeps_the_host_name() {
         "{request}"
     );
 }
+
+#[tokio::test]
+async fn an_endless_body_stops_at_the_response_size_limit() {
+    let url = crate::net::network::test_support::serve_endless("text/plain").await;
+    let tool = HttpRequestTool::new(TestNetGate::supervised(), vec![], 1_000, 30, DEFAULT_LIMITS);
+    let result = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let response = tool
+            .execute_request(&pinned_to_local(&url), reqwest::Method::GET, vec![], None)
+            .await
+            .unwrap();
+        tool.format_response(response).await.unwrap()
+    })
+    .await
+    .expect("reading stops at the size limit instead of draining the body");
+    let text = result.text();
+    assert!(!result.is_error, "{text}");
+    assert!(
+        text.ends_with(&format!(
+            "{}\n\n... [Response truncated due to size limit] ...",
+            "a".repeat(1_000)
+        )),
+        "{text}"
+    );
+}
