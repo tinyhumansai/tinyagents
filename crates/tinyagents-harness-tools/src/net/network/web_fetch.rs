@@ -395,7 +395,10 @@ impl WebFetchTool {
             .get(reqwest::header::RETRY_AFTER)
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
-        let body = match resp.text().await {
+        let super::body::CappedBody {
+            text: body,
+            truncated: download_truncated,
+        } = match super::body::read_capped(resp, EXTRACTOR_INPUT_CEILING).await {
             Ok(b) => b,
             Err(e) => return Ok(ToolResult::error(format!("Failed to read body: {e}"))),
         };
@@ -440,17 +443,14 @@ impl WebFetchTool {
         // content transforms.
         let converted =
             !raw_requested && is_html(&self.html, &body, content_type.as_deref()).await?;
-        let rendered = render_body(&self.html, body, converted, max_bytes).await?;
+        let mut rendered = render_body(&self.html, body, converted, max_bytes).await?;
+        rendered.markup_truncated |= download_truncated;
 
         let extracted = rendered.extracted;
         let mut header = format!("status={} url={final_url}", status.as_u16());
         if converted {
             header.push_str(" content=markdown");
         }
-        // `output_capped_at`, not the old `download_capped_at`: nothing here
-        // ever capped a download — `resp.text()` above materialises the whole
-        // body regardless — and naming it that sent a reader looking in the
-        // wrong place for the content that went missing.
         if rendered.output_capped {
             header.push_str(&format!(" output_capped_at={max_bytes}B"));
         }
@@ -539,9 +539,9 @@ async fn error_body_excerpt(
 /// Raw markup handed to the HTML extractor, at most.
 ///
 /// Not a byte budget — the caller's `max_bytes` owns that, applied to the
-/// output. This exists only so a pathological document cannot cost unbounded
-/// CPU in `to_markdown`, a cost the old pre-truncation ordering hid by
-/// accident. 8 MiB is ~19x the largest real page measured here (a 434 KB
+/// output. This bounds the download and the extractor's input, so a
+/// pathological document costs neither unbounded memory nor unbounded CPU in
+/// `to_markdown`. 8 MiB is ~19x the largest real page measured here (a 434 KB
 /// client-rendered spreadsheet) and ~8x the default `max_response_size`, so no
 /// realistic page reaches it.
 const EXTRACTOR_INPUT_CEILING: usize = 8 * 1024 * 1024;
@@ -555,8 +555,8 @@ struct RenderedBody {
     extracted: usize,
     /// Whether `content` was cut to fit `max_bytes`.
     output_capped: bool,
-    /// Whether the markup was cut before the extractor saw it, which only
-    /// happens past [`EXTRACTOR_INPUT_CEILING`].
+    /// Whether the body was cut at [`EXTRACTOR_INPUT_CEILING`], while
+    /// downloading or before the extractor saw it.
     markup_truncated: bool,
 }
 
@@ -583,8 +583,7 @@ fn append_markup_truncation_header(header: &mut String, rendered: &RenderedBody)
 /// too timidly, which is the worst case for learning anything from the failure.
 ///
 /// Bounding the output is also what the schema promises, and it costs no
-/// memory: the caller has already materialised the whole body. Only the
-/// extractor's input needs a ceiling, and that is for CPU.
+/// memory: the caller already holds the body, read up to the ceiling.
 async fn render_body(
     html: &HtmlProvider,
     body: String,
