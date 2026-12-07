@@ -22,6 +22,30 @@ during the 2.x migration are no longer part of the TinyAgents workspace.
 The unreleased entries below describe the changes accumulated before this
 major release.
 
+## Unreleased: file edit tools ask the write question; git tools ask about the repository git resolved
+
+**Breaking (behaviour and constructors).** In `tinyagents-harness-tools`:
+
+- `edit` and `apply_patch` ask the gate's write question
+  (`FsGate::validate_parent_path`) for an existing file they are about to
+  rewrite, as `file_write` does. A file in a folder the host grants read-only
+  is refused and left unchanged; a refused file leaves an `apply_patch` batch
+  unwritten.
+- `git_operations`, `read_diff` and `read_workspace_state` ask the gate about
+  the repository git resolves for the directory before running: the work tree
+  root, the git directory, the shared git directory, and every object store
+  listed in `objects/info/alternates`. Each must pass
+  `FsGate::validate_path`; for `commit`, `add`, `checkout` and `stash` the
+  work tree and both git directories must also pass
+  `FsGate::validate_parent_path`. The refusal names the directory and the
+  location to grant.
+- A session rooted in a subfolder of a repository, in a linked git worktree
+  or in a checkout cloned with `--shared`/`--reference` keeps the git tools
+  only when the repository root, the main checkout or the borrowed store is
+  also an allowed folder.
+- `ReadDiffTool::new` and `WorkspaceStateTool::new` take the gate as their
+  first argument.
+
 ## Unreleased: tool hook denials answer the model
 
 **Breaking (behaviour).** A `tinyagents-hooks` tool-hook `Deny` no longer
