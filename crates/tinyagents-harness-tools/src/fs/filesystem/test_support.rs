@@ -40,6 +40,7 @@ pub struct TestGate {
     autonomy: AutonomyLevel,
     action_dir: PathBuf,
     roots: Vec<PathBuf>,
+    read_only_roots: Vec<PathBuf>,
     max_actions: usize,
     used: AtomicUsize,
 }
@@ -55,6 +56,7 @@ impl TestGate {
         Arc::new(Self {
             autonomy,
             roots: vec![dir.clone()],
+            read_only_roots: Vec::new(),
             action_dir: dir,
             max_actions,
             used: AtomicUsize::new(0),
@@ -69,6 +71,21 @@ impl TestGate {
         Arc::new(Self {
             autonomy: AutonomyLevel::Supervised,
             roots,
+            read_only_roots: Vec::new(),
+            action_dir,
+            max_actions: 1_000_000,
+            used: AtomicUsize::new(0),
+        })
+    }
+
+    /// Supervised gate resolving relative paths against `action_dir`, with
+    /// `read_only_root` readable but never writable. Passing `action_dir`
+    /// itself models a session whose only folder is granted read-only.
+    pub fn with_read_only_root(action_dir: PathBuf, read_only_root: PathBuf) -> Arc<Self> {
+        Arc::new(Self {
+            autonomy: AutonomyLevel::Supervised,
+            roots: vec![action_dir.clone(), read_only_root.clone()],
+            read_only_roots: vec![read_only_root],
             action_dir,
             max_actions: 1_000_000,
             used: AtomicUsize::new(0),
@@ -86,6 +103,10 @@ impl TestGate {
     /// Canonicalize the deepest existing ancestor of `full` and test it
     /// against the roots, so a symlink out of a root is caught.
     fn resolved_inside_roots(&self, full: &Path) -> bool {
+        Self::resolved_inside(full, &self.roots)
+    }
+
+    fn resolved_inside(full: &Path, roots: &[PathBuf]) -> bool {
         let mut existing = full.to_path_buf();
         while !existing.exists() {
             match existing.parent() {
@@ -96,7 +117,7 @@ impl TestGate {
         let Ok(canonical) = existing.canonicalize() else {
             return false;
         };
-        self.roots.iter().any(|root| {
+        roots.iter().any(|root| {
             root.canonicalize()
                 .is_ok_and(|root| canonical.starts_with(root))
         })
@@ -164,6 +185,9 @@ impl FsGate for TestGate {
             return Err(Self::blocked(path));
         }
         let full = self.full_path(path);
+        if Self::resolved_inside(&full, &self.read_only_roots) {
+            return Err(Self::blocked(path));
+        }
         let parent = full
             .parent()
             .ok_or_else(|| format!("Invalid path (no parent): {path}"))?;
@@ -191,6 +215,7 @@ impl FsGate for TestGate {
             autonomy: self.autonomy,
             action_dir: root.to_path_buf(),
             roots,
+            read_only_roots: self.read_only_roots.clone(),
             max_actions: self.max_actions,
             used: AtomicUsize::new(self.used.load(Ordering::SeqCst)),
         })
