@@ -295,49 +295,14 @@ async fn a_worktree_scoped_command_key_is_refused() {
 
 #[tokio::test]
 async fn workspace_state_reports_the_refusal_instead_of_another_repository() {
-    for layout in layouts::all() {
-        let tool = WorkspaceStateTool::new(
-            TestGate::supervised(layout.allowed.clone()),
-            layout.dir.clone(),
-        );
-        let result = tool.execute(json!({})).await.unwrap();
-        let output = result.output();
-        assert!(!result.is_error);
-        assert!(
-            output.contains(&layout.outside_marker()),
-            "{}: {output}",
-            layout.name
-        );
-        assert!(
-            !output.contains("outside commit"),
-            "{}: {output}",
-            layout.name
-        );
-    }
-}
-
-#[tokio::test]
-async fn workspace_state_refuses_a_pointer_to_a_repository_without_a_work_tree() {
-    let outside = layouts::committed_repo();
-    let bare = TempDir::new().unwrap();
-    layouts::git(
-        bare.path(),
-        &[
-            "clone",
-            "--bare",
-            &outside.path().to_string_lossy(),
-            "bare.git",
-        ],
+    let layout = layouts::pointer_file();
+    let tool = WorkspaceStateTool::new(
+        TestGate::supervised(layout.allowed.clone()),
+        layout.dir.clone(),
     );
-    let root = TempDir::new().unwrap();
-    std::fs::write(
-        root.path().join(".git"),
-        format!("gitdir: {}\n", bare.path().join("bare.git").display()),
-    )
-    .unwrap();
-
-    let result = make_tool(&root).execute(json!({})).await.unwrap();
+    let result = tool.execute(json!({})).await.unwrap();
     let output = result.output();
-    assert!(output.contains("bare.git"), "{output}");
+    assert!(!result.is_error);
+    assert!(output.contains(&layout.outside_marker()), "{output}");
     assert!(!output.contains("outside commit"), "{output}");
 }

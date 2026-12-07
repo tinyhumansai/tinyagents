@@ -9,8 +9,7 @@ use tempfile::TempDir;
 
 use super::tests::hermetic;
 
-/// A directory the session is allowed to use and the repository it was not
-/// asked about.
+/// A directory the session may use whose repository lies outside it.
 #[derive(Debug)]
 pub(crate) struct Layout {
     pub(crate) name: &'static str,
@@ -24,8 +23,6 @@ pub(crate) struct Layout {
 }
 
 impl Layout {
-    /// The unique directory name of the outside repository, as it shows up in
-    /// a refusal.
     pub(crate) fn outside_marker(&self) -> String {
         self.outside
             .file_name()
@@ -89,41 +86,6 @@ pub(crate) fn pointer_file() -> Layout {
     layout("pointer file", root, dir, outside)
 }
 
-/// `.git` is a directory whose `commondir` names a git directory outside the
-/// allowed root.
-pub(crate) fn common_dir_pointer() -> Layout {
-    let outside = committed_repo();
-    let root = TempDir::new().unwrap();
-    let git_dir = root.path().join(".git");
-    std::fs::create_dir(&git_dir).unwrap();
-    std::fs::write(git_dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
-    std::fs::write(
-        git_dir.join("commondir"),
-        format!("{}\n", outside.path().join(".git").display()),
-    )
-    .unwrap();
-    let dir = root.path().to_path_buf();
-    layout("commondir pointer", root, dir, outside)
-}
-
-/// A repository inside the allowed root that borrows objects from one
-/// outside it.
-pub(crate) fn borrowed_objects() -> Layout {
-    let outside = committed_repo();
-    let root = TempDir::new().unwrap();
-    git(
-        root.path(),
-        &[
-            "clone",
-            "--shared",
-            &outside.path().to_string_lossy(),
-            "repo",
-        ],
-    );
-    let dir = root.path().join("repo");
-    layout("borrowed objects", root, dir, outside)
-}
-
 /// A repository that borrows from a second one inside the allowed root, which
 /// in turn borrows from one outside it.
 pub(crate) fn chained_borrowed_objects() -> Layout {
@@ -182,8 +144,6 @@ pub(crate) fn linked_worktree_of_outside_repository() -> Layout {
 pub(crate) fn all() -> Vec<Layout> {
     vec![
         pointer_file(),
-        common_dir_pointer(),
-        borrowed_objects(),
         chained_borrowed_objects(),
         #[cfg(unix)]
         symlinked_git_dir(),

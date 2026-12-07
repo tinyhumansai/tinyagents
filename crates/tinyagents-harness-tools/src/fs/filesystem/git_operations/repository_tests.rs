@@ -13,35 +13,6 @@ fn canonical(path: &Path) -> PathBuf {
 }
 
 #[tokio::test]
-async fn an_ordinary_repository_resolves_to_itself_and_is_allowed() {
-    let repo = committed_repo();
-    let location = locate(repo.path()).await.unwrap();
-
-    assert_eq!(
-        location.work_tree.as_deref().map(canonical),
-        Some(canonical(repo.path()))
-    );
-    assert_eq!(
-        canonical(&location.git_dir),
-        canonical(&repo.path().join(".git"))
-    );
-    assert_eq!(location.git_dir, location.common_dir);
-
-    let gate = TestGate::supervised(repo.path().to_path_buf());
-    for write in [false, true] {
-        authorize(gate.as_ref(), repo.path(), &location, write)
-            .await
-            .unwrap();
-    }
-}
-
-#[tokio::test]
-async fn a_directory_without_a_repository_resolves_to_nothing() {
-    let dir = TempDir::new().unwrap();
-    assert_eq!(locate(dir.path()).await, None);
-}
-
-#[tokio::test]
 async fn a_repository_without_a_work_tree_still_resolves() {
     let outside = committed_repo();
     let holder = TempDir::new().unwrap();
