@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use super::gate::{FsGate, gate_for_context};
+use super::gate::{FsGate, gate_for_context, validate_existing_for_write};
 use super::test_support::{TestGate, WorkspaceContext};
 
 #[tokio::test]
@@ -92,4 +92,36 @@ fn the_default_batch_answer_maps_the_single_path_check_in_order() {
     assert_eq!(batch, single);
     assert_eq!(batch, vec![true, false, false, true]);
     assert_eq!(gate.paths_string_allowed(&[]), Vec::<bool>::new());
+}
+
+#[tokio::test]
+async fn existing_file_write_check_asks_both_questions() {
+    let writable = tempfile::tempdir().unwrap();
+    let read_only = tempfile::tempdir().unwrap();
+    std::fs::write(writable.path().join("w.txt"), "x").unwrap();
+    std::fs::write(read_only.path().join("r.txt"), "x").unwrap();
+    let read_only_file = read_only.path().join("r.txt");
+    let gate = TestGate::with_read_only_root(
+        writable.path().to_path_buf(),
+        read_only.path().to_path_buf(),
+    );
+
+    assert_eq!(
+        validate_existing_for_write(gate.as_ref(), "w.txt")
+            .await
+            .unwrap(),
+        writable.path().join("w.txt").canonicalize().unwrap()
+    );
+
+    let read_only_arg = read_only_file.to_string_lossy();
+    assert!(gate.validate_path(&read_only_arg).await.is_ok());
+    let refusal = validate_existing_for_write(gate.as_ref(), &read_only_arg)
+        .await
+        .unwrap_err();
+    assert!(refusal.contains("not allowed"), "{refusal}");
+
+    let missing = validate_existing_for_write(gate.as_ref(), "missing.txt")
+        .await
+        .unwrap_err();
+    assert!(missing.contains("Failed to resolve"), "{missing}");
 }

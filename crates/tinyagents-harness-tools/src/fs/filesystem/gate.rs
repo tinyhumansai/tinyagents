@@ -74,7 +74,8 @@ pub trait FsGate: std::fmt::Debug + Send + Sync {
             .collect()
     }
 
-    /// Resolve an existing path and confirm the host allows it.
+    /// The read question: resolve an existing path and confirm the host
+    /// allows reading it.
     ///
     /// # Errors
     ///
@@ -82,8 +83,10 @@ pub trait FsGate: std::fmt::Debug + Send + Sync {
     /// cannot be resolved.
     async fn validate_path(&self, path: &str) -> Result<PathBuf, String>;
 
-    /// Resolve a path whose *parent* must exist but whose target may not, and
-    /// confirm the host allows it. Used for writes that create files.
+    /// The write question: resolve a path whose target may or may not exist
+    /// yet and confirm the host allows writing it. Asked for a new file, for
+    /// an existing file about to be rewritten, and for a directory a tool is
+    /// about to change the contents of.
     ///
     /// # Errors
     ///
@@ -126,4 +129,21 @@ pub(crate) fn gate_for_context(
         }
         None => Arc::clone(gate),
     }
+}
+
+/// Resolve an existing path a tool is about to rewrite.
+///
+/// Asks the read question, which resolves the file and reports a missing one,
+/// then the write question for the same path.
+///
+/// # Errors
+///
+/// Returns the refusal from whichever question the host answered no to.
+pub(crate) async fn validate_existing_for_write(
+    gate: &dyn FsGate,
+    path: &str,
+) -> Result<PathBuf, String> {
+    let resolved = gate.validate_path(path).await?;
+    gate.validate_parent_path(path).await?;
+    Ok(resolved)
 }
