@@ -98,7 +98,12 @@ impl GitOperationsTool {
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            anyhow::bail!("Git command failed: {stderr}");
+            let detail = if stderr.trim().is_empty() {
+                String::from_utf8_lossy(&output.stdout)
+            } else {
+                stderr
+            };
+            anyhow::bail!("Git command failed: {detail}");
         }
 
         Ok(String::from_utf8_lossy(&output.stdout).to_string())
@@ -412,6 +417,14 @@ impl GitOperationsTool {
         }
         if branch_name.starts_with('-') {
             anyhow::bail!("Invalid branch specification");
+        }
+
+        let ref_name = format!("refs/heads/{branch_name}");
+        let exists = run_vetted_git(cwd, &["show-ref", "--verify", "--quiet", &ref_name]).await?;
+        if !exists.status.success() {
+            return Ok(ToolResult::error(format!(
+                "Checkout failed: no local branch named {branch_name}"
+            )));
         }
 
         let output = self
