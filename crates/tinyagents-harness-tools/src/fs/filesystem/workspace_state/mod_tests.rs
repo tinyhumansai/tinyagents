@@ -264,7 +264,9 @@ async fn lists_non_hidden_files_in_tree() {
 async fn core_worktree_is_refused_like_any_other_unrecognised_key() {
     let tmp = TempDir::new().unwrap();
     git_init(&tmp);
-    set_config(&tmp, "core.worktree", "/tmp");
+    let elsewhere = tmp.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    set_config(&tmp, "core.worktree", elsewhere.to_str().unwrap());
 
     let out = make_tool(&tmp).execute(json!({})).await.unwrap().output();
 
