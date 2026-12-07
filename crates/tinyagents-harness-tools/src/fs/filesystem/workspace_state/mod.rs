@@ -1,24 +1,31 @@
 //! Tool: `read_workspace_state` — read-only workspace overview for Orchestrator/Planner.
 
+use super::gate::FsGate;
 use super::git_operations::config::{
     disallowed_config_refusal, first_disallowed_repo_config_key, hardened_git,
 };
+use super::git_operations::repository;
 use async_trait::async_trait;
 use serde_json::json;
 use std::path::PathBuf;
+use std::sync::Arc;
 use tinytools::{PermissionLevel, Tool, ToolResult};
 
 /// Returns a summary of the workspace: git status, file tree, recent commits.
 #[derive(Debug)]
 pub struct WorkspaceStateTool {
+    gate: Arc<dyn FsGate>,
     workspace_dir: PathBuf,
 }
 
 impl WorkspaceStateTool {
     /// A `read_workspace_state` tool reporting on `workspace_dir`.
     #[must_use]
-    pub fn new(workspace_dir: PathBuf) -> Self {
-        Self { workspace_dir }
+    pub fn new(gate: Arc<dyn FsGate>, workspace_dir: PathBuf) -> Self {
+        Self {
+            gate,
+            workspace_dir,
+        }
     }
 }
 
@@ -74,9 +81,16 @@ impl Tool for WorkspaceStateTool {
         let mut output = String::new();
         let dir = &self.workspace_dir;
 
+        let access = match repository::locate(dir).await {
+            Some(location) => {
+                repository::authorize(self.gate.as_ref(), dir, &location, false).await
+            }
+            None => Ok(()),
+        };
+
         // Git status
         output.push_str("## Git Status\n");
-        match run_git(dir, &["status", "--porcelain"]).await {
+        match run_git(dir, &access, &["status", "--porcelain"]).await {
             Ok(status) if status.trim().is_empty() => {
                 output.push_str("Clean working tree.\n");
             }
@@ -91,7 +105,13 @@ impl Tool for WorkspaceStateTool {
         // Recent commits
         output.push_str(&format!("\n## Recent Commits (last {recent_commits})\n"));
         let log_arg = format!("-{recent_commits}");
-        match run_git(dir, &["log", &log_arg, "--oneline", "--no-decorate"]).await {
+        match run_git(
+            dir,
+            &access,
+            &["log", &log_arg, "--oneline", "--no-decorate"],
+        )
+        .await
+        {
             Ok(log) => output.push_str(&log),
             Err(e) => output.push_str(&format!("(error: {e})\n")),
         }
@@ -127,7 +147,11 @@ impl Tool for WorkspaceStateTool {
     }
 }
 
-async fn run_git(dir: &std::path::Path, args: &[&str]) -> anyhow::Result<String> {
+async fn run_git(
+    dir: &std::path::Path,
+    access: &Result<(), String>,
+    args: &[&str],
+) -> anyhow::Result<String> {
     if let Some(key) = first_disallowed_repo_config_key(dir).await? {
         // The refusal is otherwise only visible folded into the tool's own
         // output, which is not greppable when an operator is asking why a
@@ -138,6 +162,10 @@ async fn run_git(dir: &std::path::Path, args: &[&str]) -> anyhow::Result<String>
             dir.display()
         );
         anyhow::bail!("{}", disallowed_config_refusal(dir, &key))
+    }
+
+    if let Err(refusal) = access {
+        anyhow::bail!("{refusal}")
     }
 
     let output = hardened_git(dir).args(args).output().await?;

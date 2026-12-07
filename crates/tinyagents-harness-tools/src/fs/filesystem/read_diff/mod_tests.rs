@@ -1,11 +1,16 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use super::*;
+use crate::fs::filesystem::git_operations::repository_layouts as layouts;
+use crate::fs::filesystem::test_support::TestGate;
 use serde_json::json;
 use tempfile::TempDir;
 
 fn make_tool(dir: &TempDir) -> ReadDiffTool {
-    ReadDiffTool::new(dir.path().to_path_buf())
+    ReadDiffTool::new(
+        TestGate::supervised(dir.path().to_path_buf()),
+        dir.path().to_path_buf(),
+    )
 }
 
 #[test]
@@ -141,4 +146,40 @@ async fn a_workspace_descriptor_overrides_the_configured_directory() {
         .unwrap();
     assert!(!result.is_error, "{}", result.output());
     assert!(result.output().contains("a.txt"));
+}
+
+#[tokio::test]
+async fn read_diff_refuses_a_repository_outside_the_allowed_roots() {
+    for layout in layouts::all() {
+        let tool = ReadDiffTool::new(
+            TestGate::supervised(layout.allowed.clone()),
+            layout.dir.clone(),
+        );
+        let result = tool.execute(json!({"base": "HEAD"})).await.unwrap();
+        assert!(result.is_error, "{}: {}", layout.name, result.output());
+        assert!(
+            result.output().contains(&layout.outside_marker()),
+            "{}: {}",
+            layout.name,
+            result.output()
+        );
+    }
+}
+
+#[tokio::test]
+async fn read_diff_checks_the_descriptor_scoped_workspace() {
+    use crate::fs::filesystem::test_support::WorkspaceContext;
+    let home = TempDir::new().unwrap();
+    let layout = layouts::pointer_file();
+    let context = WorkspaceContext::at(&layout.dir);
+    let tool = ReadDiffTool::new(
+        TestGate::supervised(home.path().to_path_buf()),
+        home.path().to_path_buf(),
+    );
+    let result = tool
+        .execute_with_context(json!({}), ToolCallOptions::default(), Some(&context))
+        .await
+        .unwrap();
+    assert!(result.is_error);
+    assert!(result.output().contains(&layout.outside_marker()));
 }

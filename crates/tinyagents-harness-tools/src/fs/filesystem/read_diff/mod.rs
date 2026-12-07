@@ -1,22 +1,29 @@
 //! Tool: `read_diff` — structured git diff output for the Critic archetype.
 
+use super::gate::{FsGate, gate_for_context};
+use super::git_operations::repository;
 use async_trait::async_trait;
 use serde_json::json;
 use std::path::PathBuf;
+use std::sync::Arc;
 use tinytools::ToolRunContext;
 use tinytools::{PermissionLevel, Tool, ToolCallOptions, ToolResult};
 
 /// Returns `git diff` output in a structured format.
 #[derive(Debug)]
 pub struct ReadDiffTool {
+    gate: Arc<dyn FsGate>,
     workspace_dir: PathBuf,
 }
 
 impl ReadDiffTool {
     #[must_use]
     /// Create the tool.
-    pub fn new(workspace_dir: PathBuf) -> Self {
-        Self { workspace_dir }
+    pub fn new(gate: Arc<dyn FsGate>, workspace_dir: PathBuf) -> Self {
+        Self {
+            gate,
+            workspace_dir,
+        }
     }
 
     fn workspace_dir_for_context(&self, context: Option<&dyn ToolRunContext>) -> PathBuf {
@@ -83,6 +90,15 @@ impl Tool for ReadDiffTool {
         context: Option<&dyn ToolRunContext>,
     ) -> anyhow::Result<ToolResult> {
         let workspace_dir = self.workspace_dir_for_context(context);
+        if let Some(location) = repository::locate(&workspace_dir).await {
+            let path_policy = gate_for_context(&self.gate, context, "read_diff");
+            if let Err(refusal) =
+                repository::authorize(path_policy.as_ref(), &workspace_dir, &location, false).await
+            {
+                return Ok(ToolResult::error(refusal));
+            }
+        }
+
         let base = args.get("base").and_then(|v| v.as_str());
         let staged = args
             .get("staged")
