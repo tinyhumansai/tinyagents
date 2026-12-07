@@ -1,4 +1,4 @@
-use super::gate::FsGate;
+use super::gate::{FsGate, gate_for_context};
 use async_trait::async_trait;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -8,6 +8,7 @@ use tinytools::{Tool, ToolCallOptions, ToolResult};
 
 pub(crate) mod config;
 mod render;
+pub(crate) mod repository;
 
 pub use self::config::shell_git_env;
 use self::config::{disallowed_config_refusal, first_disallowed_repo_config_key, hardened_git};
@@ -564,48 +565,25 @@ impl GitOperationsTool {
         };
 
         let effective_dir = self.effective_action_dir_for_context(context);
-        // Validate the repository instead of trusting the presence of a `.git`
-        // path. This handles linked-worktree gitfiles and rejects malformed
-        // ancestor markers that Git itself cannot open.
-        //
-        // Probed with `hardened_git` directly rather than through
-        // `run_git_command_in`. That helper refuses up front when the
-        // repository config carries a disallowed key, and routing the probe
-        // through it made the refusal indistinguishable from "there is no
-        // repository here": `is_ok_and` discarded the error, so a repo setting
-        // `core.fsmonitor` / `credential.helper` / `core.worktree` was reported
-        // as **not a git repository** and the message naming the key was lost
-        // (#5494). `first_disallowed_repo_config_key` even documents the
-        // ordering this restores — it expects the caller to have established
-        // that `dir` is a repository before it runs.
-        //
-        // Safe to probe unguarded: `hardened_git` already neutralises every
-        // config key that names a command, so this invocation cannot be turned
-        // into an execution primitive, and the real command below still goes
-        // through the full allow-list check in `run_git_command_in`.
-        let is_worktree = hardened_git(&effective_dir)
-            .args(["rev-parse", "--is-inside-work-tree"])
-            .output()
-            .await
-            .is_ok_and(|output| {
-                output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "true"
-            });
-        if !is_worktree {
-            // The probe can fail *because* the repository is misconfigured: a
-            // `core.worktree` redirect git cannot follow, or a config file it
-            // cannot read. Ask the guard before concluding there is nothing
-            // here, so a refusal is reported as a refusal — "Not in a git
-            // repository" is both false and un-actionable for those (#5494).
-            return Ok(
-                match first_disallowed_repo_config_key(&effective_dir).await {
-                    Ok(Some(key)) => {
-                        ToolResult::error(disallowed_config_refusal(&effective_dir, &key))
-                    }
-                    Err(error) => ToolResult::error(error.to_string()),
-                    Ok(None) => ToolResult::error("Not in a git repository"),
-                },
-            );
-        }
+        // Ask git which repository this directory belongs to instead of
+        // trusting the presence of a `.git` path. `locate` probes with
+        // `hardened_git` directly rather than through `run_git_command_in`,
+        // which refuses up front on a disallowed config key: a repository
+        // setting one must be reported as refused below, not as missing.
+        let location = match repository::locate(&effective_dir).await {
+            Some(location) if location.work_tree.is_some() => location,
+            _ => {
+                return Ok(
+                    match first_disallowed_repo_config_key(&effective_dir).await {
+                        Ok(Some(key)) => {
+                            ToolResult::error(disallowed_config_refusal(&effective_dir, &key))
+                        }
+                        Err(error) => ToolResult::error(error.to_string()),
+                        Ok(None) => ToolResult::error("Not in a git repository"),
+                    },
+                );
+            }
+        };
 
         // Check autonomy level for write operations
         if self.requires_write_access(operation) {
@@ -620,6 +598,18 @@ impl GitOperationsTool {
                     "[policy-blocked] Action blocked: read-only mode",
                 ));
             }
+        }
+
+        let path_policy = gate_for_context(&self.gate, context, "git_operations");
+        if let Err(refusal) = repository::authorize(
+            path_policy.as_ref(),
+            &effective_dir,
+            &location,
+            self.requires_write_access(operation),
+        )
+        .await
+        {
+            return Ok(ToolResult::error(refusal));
         }
 
         // Record action for rate limiting
@@ -651,6 +641,8 @@ mod ops_tests;
 #[cfg(test)]
 #[path = "render_tests.rs"]
 mod render_tests;
+#[cfg(test)]
+pub(crate) mod repository_layouts;
 #[cfg(test)]
 #[path = "mod_tests.rs"]
 mod tests;
