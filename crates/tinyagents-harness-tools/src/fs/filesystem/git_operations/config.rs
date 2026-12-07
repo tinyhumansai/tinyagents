@@ -241,6 +241,11 @@ pub(crate) fn suppress_ambient_git_config(
         .env_remove("GIT_SSH")
         .env_remove("GIT_SSH_COMMAND")
         .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_COMMON_DIR")
         .env("GIT_TERMINAL_PROMPT", "0")
 }
 
@@ -410,6 +415,9 @@ pub(crate) async fn run_vetted_git(
     Ok(hardened_git(dir).args(args).output().await?)
 }
 
+/// Most repositories vetted under one worktree before the walk gives up.
+const MAX_VETTED_SUBMODULES: usize = 256;
+
 /// The first populated submodule, at any depth, whose config sets a key outside the allowlist.
 pub(crate) async fn first_disallowed_submodule_config_key(
     dir: &Path,
@@ -424,6 +432,13 @@ pub(crate) async fn first_disallowed_submodule_config_key(
             let canonical = tokio::fs::canonicalize(&submodule).await?;
             if !seen.insert(canonical.clone()) {
                 continue;
+            }
+            if seen.len() > MAX_VETTED_SUBMODULES {
+                anyhow::bail!(
+                    "refusing to run git in {}: it has more than {MAX_VETTED_SUBMODULES} \
+                     nested repositories",
+                    dir.display()
+                );
             }
             if let Some(key) = first_key_outside_allowlist(&canonical, &["core.worktree"]).await? {
                 return Ok(Some((submodule, key)));
