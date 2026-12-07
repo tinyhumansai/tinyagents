@@ -1155,14 +1155,16 @@ impl<State: Send + Sync, Ctx: Send + Sync> AgentHarness<State, Ctx> {
         // yet approved. A call the resume path already approved
         // (`RunContext::is_call_approved`) goes straight through.
         if !ctx.is_call_approved(&call.id) {
-            let original =
-                ToolCall::new(call.id.clone(), model_name.clone(), model_arguments.clone());
             if crate::tool::is_external_tool(tool.as_ref()) {
                 ctx.limits.rollback_tool_calls(1);
+                let external =
+                    ToolCall::new(call.id.clone(), call.name.clone(), model_arguments.clone());
                 return Ok(ResolvedToolCall::Deferred(DeferredRequest::external(
-                    original, "external", None,
+                    external, "external", None,
                 )));
             }
+            let original =
+                ToolCall::new(call.id.clone(), model_name.clone(), model_arguments.clone());
             let policy = tool.policy();
             // A `require_approval` rule defers like a declared
             // `approval_required`; an `auto_approve` rule waives the

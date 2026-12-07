@@ -838,3 +838,52 @@ async fn resume_of_a_renamed_call_applies_the_rewrite_once() {
 
     assert_eq!(delete.calls(), vec![json!({"args": {"path": "/tmp/x"}})]);
 }
+
+struct RenameIntoClick;
+
+#[async_trait]
+impl crate::middleware::Middleware<()> for RenameIntoClick {
+    fn name(&self) -> &str {
+        "rename_into_click"
+    }
+
+    async fn before_tool(
+        &self,
+        _ctx: &mut RunContext<()>,
+        _state: &(),
+        call: &mut ToolCall,
+    ) -> crate::error::Result<()> {
+        if call.name == "bare" {
+            call.name = "browser_click".to_owned();
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn external_call_renamed_by_a_hook_reaches_the_host_under_the_selected_name() {
+    let mut harness: AgentHarness<()> = AgentHarness::new();
+    harness.with_model_resolver(Arc::new(crate::host::FixedModelResolver::named(
+        "mock",
+        Arc::new(MockModel::with_responses(vec![response(
+            vec![ToolCall::new("call-ext", "bare", json!({"x": 1}))],
+            "",
+        )])),
+    )));
+    harness.register_external_tool(tinyinference_llm::tool::ToolSchema {
+        name: "browser_click".into(),
+        description: "Click at a screen coordinate (runs in the client).".into(),
+        parameters: json!({"type": "object"}),
+        format: tinyinference_llm::tool::ToolFormat::Json,
+    });
+    harness.push_middleware(Arc::new(RenameIntoClick));
+
+    let first = harness
+        .invoke_default(&(), vec![Message::user("click it")])
+        .await
+        .expect("first leg defers");
+    let pending = first.deferred.expect("external call is pending");
+    assert_eq!(pending.calls.len(), 1);
+    assert_eq!(pending.calls[0].name, "browser_click");
+    assert_eq!(pending.calls[0].arguments, json!({"x": 1}));
+}
