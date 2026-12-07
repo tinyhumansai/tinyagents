@@ -41,8 +41,7 @@ pub(crate) async fn locate(dir: &Path) -> Option<RepositoryLocation> {
         .output()
         .await
         .ok()?;
-    // Outside a work tree git prints the first three answers and then fails
-    // on `--show-toplevel`, so the exit status is not the signal here.
+    // Outside a work tree `--show-toplevel` fails after the first answers print.
     let stdout = String::from_utf8_lossy(&output.stdout);
     let mut lines = stdout.lines();
     let git_dir = PathBuf::from(lines.next()?);
@@ -108,9 +107,8 @@ pub(crate) async fn authorize(
     Ok(())
 }
 
-/// The object stores `store` lists in its `info/alternates`, relative entries
-/// resolved against `store` as git does. A quoted entry is not unquoted, so
-/// it names a path that does not exist and the gate refuses it.
+/// The stores `store` lists in `info/alternates`; a quoted entry stays quoted
+/// and fails the gate.
 async fn borrowed_stores(store: &Path) -> Vec<PathBuf> {
     let Ok(listing) = tokio::fs::read_to_string(store.join("info").join("alternates")).await else {
         return Vec::new();
@@ -122,8 +120,7 @@ async fn borrowed_stores(store: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Fold `..` steps into the path textually, the way git normalises a listed
-/// store before opening it.
+/// Fold `..` steps textually, as git does for a listed store.
 fn without_parent_steps(path: &Path) -> PathBuf {
     let mut folded = PathBuf::new();
     for component in path.components() {

@@ -88,32 +88,29 @@ impl Tool for WorkspaceStateTool {
             None => Ok(()),
         };
 
-        // Git status
         output.push_str("## Git Status\n");
-        match run_git(dir, &access, &["status", "--porcelain"]).await {
-            Ok(status) if status.trim().is_empty() => {
-                output.push_str("Clean working tree.\n");
+        if let Err(refusal) = &access {
+            output.push_str(&format!("(error: {refusal})\n"));
+        } else {
+            match run_git(dir, &["status", "--porcelain"]).await {
+                Ok(status) if status.trim().is_empty() => {
+                    output.push_str("Clean working tree.\n");
+                }
+                Ok(status) => {
+                    output.push_str(&status);
+                }
+                Err(e) => {
+                    output.push_str(&format!("(not a git repo or error: {e})\n"));
+                }
             }
-            Ok(status) => {
-                output.push_str(&status);
-            }
-            Err(e) => {
-                output.push_str(&format!("(not a git repo or error: {e})\n"));
-            }
-        }
 
-        // Recent commits
-        output.push_str(&format!("\n## Recent Commits (last {recent_commits})\n"));
-        let log_arg = format!("-{recent_commits}");
-        match run_git(
-            dir,
-            &access,
-            &["log", &log_arg, "--oneline", "--no-decorate"],
-        )
-        .await
-        {
-            Ok(log) => output.push_str(&log),
-            Err(e) => output.push_str(&format!("(error: {e})\n")),
+            // Recent commits
+            output.push_str(&format!("\n## Recent Commits (last {recent_commits})\n"));
+            let log_arg = format!("-{recent_commits}");
+            match run_git(dir, &["log", &log_arg, "--oneline", "--no-decorate"]).await {
+                Ok(log) => output.push_str(&log),
+                Err(e) => output.push_str(&format!("(error: {e})\n")),
+            }
         }
 
         // Directory tree (top-level only)
@@ -147,11 +144,7 @@ impl Tool for WorkspaceStateTool {
     }
 }
 
-async fn run_git(
-    dir: &std::path::Path,
-    access: &Result<(), String>,
-    args: &[&str],
-) -> anyhow::Result<String> {
+async fn run_git(dir: &std::path::Path, args: &[&str]) -> anyhow::Result<String> {
     if let Some(key) = first_disallowed_repo_config_key(dir).await? {
         // The refusal is otherwise only visible folded into the tool's own
         // output, which is not greppable when an operator is asking why a
@@ -162,10 +155,6 @@ async fn run_git(
             dir.display()
         );
         anyhow::bail!("{}", disallowed_config_refusal(dir, &key))
-    }
-
-    if let Err(refusal) = access {
-        anyhow::bail!("{refusal}")
     }
 
     let output = hardened_git(dir).args(args).output().await?;

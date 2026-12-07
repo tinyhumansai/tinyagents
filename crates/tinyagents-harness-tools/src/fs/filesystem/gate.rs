@@ -83,10 +83,8 @@ pub trait FsGate: std::fmt::Debug + Send + Sync {
     /// cannot be resolved.
     async fn validate_path(&self, path: &str) -> Result<PathBuf, String>;
 
-    /// The write question: resolve a path whose target may or may not exist
-    /// yet and confirm the host allows writing it. Asked for a new file, for
-    /// an existing file about to be rewritten, and for a directory a tool is
-    /// about to change the contents of.
+    /// The write question: resolve a path that may not exist yet and confirm
+    /// the host allows writing it.
     ///
     /// # Errors
     ///

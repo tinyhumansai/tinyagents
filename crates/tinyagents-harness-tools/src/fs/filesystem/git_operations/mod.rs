@@ -565,11 +565,7 @@ impl GitOperationsTool {
         };
 
         let effective_dir = self.effective_action_dir_for_context(context);
-        // Ask git which repository this directory belongs to instead of
-        // trusting the presence of a `.git` path. `locate` probes with
-        // `hardened_git` directly rather than through `run_git_command_in`,
-        // which refuses up front on a disallowed config key: a repository
-        // setting one must be reported as refused below, not as missing.
+        // `locate` bypasses `run_git_command_in` so a disallowed config key is reported, not "missing".
         let location = match repository::locate(&effective_dir).await {
             Some(location) if location.work_tree.is_some() => location,
             _ => {
