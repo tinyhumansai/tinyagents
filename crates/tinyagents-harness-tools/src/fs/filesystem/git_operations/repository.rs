@@ -60,8 +60,9 @@ pub(crate) async fn locate(dir: &Path) -> Option<RepositoryLocation> {
 /// Confirm the host allows a git command run in `dir` to use `location`.
 ///
 /// The work tree, both git directories and every object store the repository
-/// borrows from must pass the read question; with `write`, the work tree and
-/// both git directories must pass the write question too.
+/// borrows from must pass the read question; with `write`, the work tree, both
+/// git directories and the repository's own object store must pass the write
+/// question too.
 ///
 /// # Errors
 ///
@@ -94,30 +95,44 @@ pub(crate) async fn authorize(
         }
     }
 
-    let mut pending = vec![location.common_dir.join("objects")];
+    let primary = location.common_dir.join("objects");
+    let mut pending = vec![primary.clone()];
     while let Some(store) = pending.pop() {
+        if write && store == primary {
+            gate.validate_parent_path(&store.to_string_lossy())
+                .await
+                .map_err(|reason| refusal(dir, &store, "write", &reason))?;
+        }
         if !checked.insert(store.clone()) {
             continue;
         }
         gate.validate_path(&store.to_string_lossy())
             .await
             .map_err(|reason| refusal(dir, &store, "read", &reason))?;
-        pending.extend(borrowed_stores(&store).await);
+        let borrowed = borrowed_stores(&store)
+            .await
+            .map_err(|reason| refusal(dir, &store, "read", &reason))?;
+        pending.extend(borrowed);
     }
     Ok(())
 }
 
 /// The stores `store` lists in `info/alternates`; a quoted entry stays quoted
-/// and fails the gate.
-async fn borrowed_stores(store: &Path) -> Vec<PathBuf> {
-    let Ok(listing) = tokio::fs::read_to_string(store.join("info").join("alternates")).await else {
-        return Vec::new();
+/// and fails the gate. A listing git could honor but this check cannot read
+/// is an error.
+async fn borrowed_stores(store: &Path) -> Result<Vec<PathBuf>, String> {
+    let bytes = match tokio::fs::read(store.join("info").join("alternates")).await {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("its alternates listing cannot be read: {error}")),
     };
-    listing
+    let listing = String::from_utf8(bytes)
+        .map_err(|_| "its alternates listing is not valid UTF-8".to_string())?;
+    Ok(listing
         .lines()
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .map(|line| without_parent_steps(&store.join(line)))
-        .collect()
+        .collect())
 }
 
 /// Fold `..` steps textually, as git does for a listed store.

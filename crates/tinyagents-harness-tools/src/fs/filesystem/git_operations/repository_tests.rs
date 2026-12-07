@@ -128,3 +128,52 @@ async fn a_read_only_repository_passes_the_read_check_and_fails_the_write_check(
         .unwrap_err();
     assert!(refusal.contains("may not write"), "{refusal}");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_primary_object_store_in_a_read_only_root_fails_the_write_check() {
+    let repo = committed_repo();
+    let shared = TempDir::new().unwrap();
+    let objects = repo.path().join(".git/objects");
+    std::fs::rename(&objects, shared.path().join("objects")).unwrap();
+    std::os::unix::fs::symlink(shared.path().join("objects"), &objects).unwrap();
+    let location = locate(repo.path()).await.unwrap();
+    let gate =
+        TestGate::with_read_only_root(repo.path().to_path_buf(), shared.path().to_path_buf());
+
+    authorize(gate.as_ref(), repo.path(), &location, false)
+        .await
+        .unwrap();
+    let refusal = authorize(gate.as_ref(), repo.path(), &location, true)
+        .await
+        .unwrap_err();
+    assert!(refusal.contains("may not write"), "{refusal}");
+}
+
+#[tokio::test]
+async fn an_alternates_listing_that_is_not_valid_utf8_is_refused() {
+    let repo = committed_repo();
+    let mut listing = b"../../other/objects\n".to_vec();
+    listing.extend_from_slice(&[0xff, 0xfe, b'\n']);
+    std::fs::write(repo.path().join(".git/objects/info/alternates"), listing).unwrap();
+    let location = locate(repo.path()).await.unwrap();
+    let gate = TestGate::supervised(repo.path().to_path_buf());
+
+    let refusal = authorize(gate.as_ref(), repo.path(), &location, false)
+        .await
+        .unwrap_err();
+    assert!(refusal.contains("not valid UTF-8"), "{refusal}");
+}
+
+#[tokio::test]
+async fn an_alternates_listing_that_cannot_be_read_is_refused() {
+    let repo = committed_repo();
+    std::fs::create_dir(repo.path().join(".git/objects/info/alternates")).unwrap();
+    let location = locate(repo.path()).await.unwrap();
+    let gate = TestGate::supervised(repo.path().to_path_buf());
+
+    let refusal = authorize(gate.as_ref(), repo.path(), &location, false)
+        .await
+        .unwrap_err();
+    assert!(refusal.contains("cannot be read"), "{refusal}");
+}
