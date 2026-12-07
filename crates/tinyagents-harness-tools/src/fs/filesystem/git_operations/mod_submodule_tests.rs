@@ -272,3 +272,33 @@ async fn gitmodules_ignore_none_does_not_send_status_or_diff_into_a_submodule() 
         "without the flag, status enters the submodule"
     );
 }
+
+#[tokio::test]
+async fn status_and_diff_do_not_report_dirty_submodule_content() {
+    let upstream = TempDir::new().unwrap();
+    committed_repo(upstream.path(), "lib.txt");
+    let root = TempDir::new().unwrap();
+    committed_repo(root.path(), "top.txt");
+    git(
+        root.path(),
+        &[
+            "submodule",
+            "add",
+            upstream.path().to_str().unwrap(),
+            "vendor/lib",
+        ],
+    );
+    git(root.path(), &["commit", "-m", "add submodule"]);
+    std::fs::write(root.path().join("vendor/lib/lib.txt"), "edited\n").unwrap();
+
+    let tool = test_tool(root.path());
+    for operation in ["status", "diff"] {
+        let result = tool.execute(json!({"operation": operation})).await.unwrap();
+        assert!(!result.is_error, "{}", result.output());
+        assert!(
+            !result.output().contains("vendor/lib"),
+            "{operation} reported the dirty submodule: {}",
+            result.output()
+        );
+    }
+}
