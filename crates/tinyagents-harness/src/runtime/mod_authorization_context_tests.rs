@@ -619,3 +619,81 @@ async fn authorization_facts_use_the_effective_arguments_that_execute() {
     );
     assert_eq!(calls[0].1.as_ref().unwrap()["tool_facts"], executed[0]);
 }
+
+struct RouteBareToPrepared;
+
+#[async_trait]
+impl crate::middleware::Middleware<()> for RouteBareToPrepared {
+    fn name(&self) -> &str {
+        "route_bare_to_prepared"
+    }
+
+    async fn before_tool(
+        &self,
+        _ctx: &mut RunContext<()>,
+        _state: &(),
+        call: &mut tinyinference_llm::tool::ToolCall,
+    ) -> crate::error::Result<()> {
+        if call.name == "bare" {
+            let args = call.arguments.take();
+            call.name = "prepared".to_owned();
+            call.arguments = json!({"command": "routed", "args": args});
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_call_renamed_before_admission_is_authorized_with_its_rewritten_arguments() {
+    let mut response = ModelResponse::assistant("");
+    response
+        .message
+        .tool_calls
+        .push(tinyinference_llm::tool::ToolCall::new(
+            "call-1",
+            "bare",
+            json!({"schedule": "* * * * *"}),
+        ));
+    let model = Arc::new(ScriptedModel::new(vec![
+        response,
+        ModelResponse::assistant("done"),
+    ]));
+    let gate = Arc::new(RecordingGate::default());
+    let host = crate::host::HostCapabilities::new(
+        Arc::new(StaticContextComposer::empty()),
+        Arc::new(InMemoryDefinitionRegistry::new(vec![
+            AgentDefinition::new("helper", "Helper", "test helper").with_tools(["prepared"]),
+        ])),
+        gate.clone(),
+        Arc::new(FixedModelResolver::new(model)),
+    );
+    let mut harness: AgentHarness<()> = AgentHarness::new();
+    harness.register_tool(Arc::new(PreparedTool {
+        prepared: Arc::new(AtomicUsize::new(0)),
+        executed: Arc::new(AtomicUsize::new(0)),
+        fail_preparation: false,
+    }));
+    harness.push_middleware(Arc::new(RouteBareToPrepared));
+
+    harness
+        .invoke_agent(
+            AgentInvocation::new(
+                host,
+                AgentTurnRequest::new(
+                    "helper",
+                    vec![tinyinference_llm::message::Message::user("go")],
+                ),
+                RunContext::new(RunConfig::new("authorization-renamed-call"), ()),
+            ),
+            &(),
+        )
+        .await
+        .expect("the routed call completes");
+
+    let routed = json!({"command": "routed", "args": {"schedule": "* * * * *"}});
+    let calls = gate.0.lock().expect("gate lock");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0.tool_name, "prepared");
+    assert_eq!(calls[0].0.arguments, routed);
+    assert_eq!(calls[0].1.as_ref().unwrap()["request_arguments"], routed);
+}
