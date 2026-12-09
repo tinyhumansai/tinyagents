@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased: git tools check submodule config
+
+- `git_operations`, `read_workspace_state` and `read_diff` refuse to run when a
+  populated submodule, at any depth, sets a config key outside the allowlist.
+- `status` and `diff` pass `--ignore-submodules=dirty`.
+- `read_diff` uses the same hardened git invocation and refuses a `base`
+  starting with `-`.
+- `checkout` accepts only a branch name; `stash pop` reports a fixed line.
+- `git_operations` reports `Write` for `commit`, `add`, `checkout`, and `stash`
+  actions other than `list`; `stash list` stays `ReadOnly`.
+
 ## 3.1.4
 
 - Releases are cut from `main`: the version bump merges through a pull request

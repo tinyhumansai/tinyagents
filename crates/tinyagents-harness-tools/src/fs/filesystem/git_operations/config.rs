@@ -5,7 +5,8 @@
 //! hardened `git` invocation are one policy, and reviewing that policy is
 //! easier when it is not interleaved with the command implementations.
 
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 /// Repository config keys this tool will run `git` under.
 ///
@@ -240,6 +241,11 @@ pub(crate) fn suppress_ambient_git_config(
         .env_remove("GIT_SSH")
         .env_remove("GIT_SSH_COMMAND")
         .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_COMMON_DIR")
         .env("GIT_TERMINAL_PROMPT", "0")
 }
 
@@ -351,6 +357,13 @@ pub(crate) fn disallowed_config_refusal(dir: &Path, key: &str) -> String {
 }
 
 pub(crate) async fn first_disallowed_repo_config_key(dir: &Path) -> anyhow::Result<Option<String>> {
+    first_key_outside_allowlist(dir, &[]).await
+}
+
+async fn first_key_outside_allowlist(
+    dir: &Path,
+    also_allowed: &[&str],
+) -> anyhow::Result<Option<String>> {
     let mut cmd = tokio::process::Command::new("git");
     suppress_ambient_git_config(&mut cmd).current_dir(dir);
     let output = cmd.args(["config", "--list", "--null"]).output().await?;
@@ -368,9 +381,130 @@ pub(crate) async fn first_disallowed_repo_config_key(dir: &Path) -> anyhow::Resu
     for entry in listing.split('\0').filter(|e| !e.is_empty()) {
         // `--null` separates entries with NUL and key from value with LF.
         let key = entry.split('\n').next().unwrap_or(entry);
-        if !ALLOWED_REPO_CONFIG.contains(&normalise_config_key(key).as_str()) {
+        let normalised = normalise_config_key(key);
+        if !ALLOWED_REPO_CONFIG.contains(&normalised.as_str())
+            && !also_allowed.contains(&normalised.as_str())
+        {
             return Ok(Some(key.to_string()));
         }
     }
     Ok(None)
+}
+
+/// Makes `status` and `diff` compare submodules by commit without running git inside them.
+pub(crate) const IGNORE_DIRTY_SUBMODULES: &str = "--ignore-submodules=dirty";
+
+/// Run `git <args>` in `dir` through [`hardened_git`], after checking the
+/// config of `dir`'s repository and of every populated submodule under it.
+pub(crate) async fn run_vetted_git(
+    dir: &Path,
+    args: &[&str],
+) -> anyhow::Result<std::process::Output> {
+    let refused = match first_disallowed_repo_config_key(dir).await? {
+        Some(key) => Some((dir.to_path_buf(), key)),
+        None => first_disallowed_submodule_config_key(dir).await?,
+    };
+    if let Some((repo, key)) = refused {
+        tracing::debug!(
+            "[git_operations] refusing to run git: dir={}, repo={}, disallowed_config_key={key}",
+            dir.display(),
+            repo.display()
+        );
+        anyhow::bail!("{}", disallowed_config_refusal(&repo, &key))
+    }
+    Ok(hardened_git(dir).args(args).output().await?)
+}
+
+/// Most repositories vetted under one worktree before the walk gives up.
+const MAX_VETTED_SUBMODULES: usize = 256;
+
+/// The first populated submodule, at any depth, whose config sets a key outside the allowlist.
+pub(crate) async fn first_disallowed_submodule_config_key(
+    dir: &Path,
+) -> anyhow::Result<Option<(PathBuf, String)>> {
+    let Some(root) = worktree_root(dir).await? else {
+        return Ok(None);
+    };
+    let mut seen = HashSet::from([root.clone()]);
+    let mut pending = vec![root];
+    while let Some(repo) = pending.pop() {
+        for submodule in populated_gitlinks(&repo).await? {
+            let canonical = tokio::fs::canonicalize(&submodule).await?;
+            if !seen.insert(canonical.clone()) {
+                continue;
+            }
+            if seen.len() > MAX_VETTED_SUBMODULES {
+                anyhow::bail!(
+                    "refusing to run git in {}: it has more than {MAX_VETTED_SUBMODULES} \
+                     nested repositories",
+                    dir.display()
+                );
+            }
+            if let Some(key) = first_key_outside_allowlist(&canonical, &["core.worktree"]).await? {
+                return Ok(Some((submodule, key)));
+            }
+            if worktree_root(&canonical).await?.as_ref() != Some(&canonical) {
+                anyhow::bail!(
+                    "refusing to run git in {}: it is listed as a submodule but is not \
+                     a repository of its own",
+                    submodule.display()
+                );
+            }
+            pending.push(canonical);
+        }
+    }
+    Ok(None)
+}
+
+async fn worktree_root(dir: &Path) -> anyhow::Result<Option<PathBuf>> {
+    let output = hardened_git(dir)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .await?;
+    if !output.status.success() {
+        return Ok(None);
+    }
+    let root = String::from_utf8_lossy(&output.stdout);
+    Ok(Some(
+        tokio::fs::canonicalize(root.trim_end_matches('\n')).await?,
+    ))
+}
+
+async fn populated_gitlinks(repo: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let output = hardened_git(repo)
+        .args(["ls-files", "--stage", "-z"])
+        .output()
+        .await?;
+    if !output.status.success() {
+        anyhow::bail!(
+            "refusing to run git in {}: could not list its submodules ({})",
+            repo.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    let mut populated = Vec::new();
+    for path in output.stdout.split(|&b| b == 0).filter_map(gitlink_path) {
+        let path = std::str::from_utf8(path).map_err(|_| {
+            anyhow::anyhow!(
+                "refusing to run git in {}: a submodule path is not valid UTF-8",
+                repo.display()
+            )
+        })?;
+        let submodule = repo.join(path);
+        if tokio::fs::try_exists(submodule.join(".git"))
+            .await
+            .unwrap_or(true)
+        {
+            populated.push(submodule);
+        }
+    }
+    Ok(populated)
+}
+
+/// The path of an `ls-files --stage` entry whose mode has the gitlink type.
+fn gitlink_path(entry: &[u8]) -> Option<&[u8]> {
+    let tab = entry.iter().position(|&b| b == b'\t')?;
+    let mode = std::str::from_utf8(&entry[..tab]).ok()?.split(' ').next()?;
+    let mode = u32::from_str_radix(mode, 8).ok()?;
+    (mode & 0o170_000 == 0o160_000).then(|| &entry[tab + 1..])
 }

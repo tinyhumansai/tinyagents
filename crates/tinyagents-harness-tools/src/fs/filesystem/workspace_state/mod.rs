@@ -1,8 +1,6 @@
 //! Tool: `read_workspace_state` — read-only workspace overview for Orchestrator/Planner.
 
-use super::git_operations::config::{
-    disallowed_config_refusal, first_disallowed_repo_config_key, hardened_git,
-};
+use super::git_operations::config::{IGNORE_DIRTY_SUBMODULES, run_vetted_git};
 use async_trait::async_trait;
 use serde_json::json;
 use std::path::PathBuf;
@@ -76,7 +74,7 @@ impl Tool for WorkspaceStateTool {
 
         // Git status
         output.push_str("## Git Status\n");
-        match run_git(dir, &["status", "--porcelain"]).await {
+        match run_git(dir, &["status", "--porcelain", IGNORE_DIRTY_SUBMODULES]).await {
             Ok(status) if status.trim().is_empty() => {
                 output.push_str("Clean working tree.\n");
             }
@@ -128,19 +126,7 @@ impl Tool for WorkspaceStateTool {
 }
 
 async fn run_git(dir: &std::path::Path, args: &[&str]) -> anyhow::Result<String> {
-    if let Some(key) = first_disallowed_repo_config_key(dir).await? {
-        // The refusal is otherwise only visible folded into the tool's own
-        // output, which is not greppable when an operator is asking why a
-        // workspace stopped reporting. Correlation fields: the directory and
-        // the key that caused it.
-        tracing::debug!(
-            "[workspace_state] refusing to run git: dir={}, disallowed_config_key={key}",
-            dir.display()
-        );
-        anyhow::bail!("{}", disallowed_config_refusal(dir, &key))
-    }
-
-    let output = hardened_git(dir).args(args).output().await?;
+    let output = run_vetted_git(dir, args).await?;
 
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).to_string())
