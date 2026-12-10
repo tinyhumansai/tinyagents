@@ -1,23 +1,25 @@
 //! Shared URL validation + SSRF guards for outbound network tools.
 //!
 //! Used by `http_request`, `curl`, and any future tool that takes a
-//! user-supplied URL. A host must match an `allowed_domains` entry (the
-//! domain itself or a subdomain); `"*"` matches any public host and an empty
-//! list matches none. Local and private hosts are refused regardless
-//! (loopback / RFC1918 / link-local / multicast / documentation /
-//! shared-address / IPv4-mapped and transition IPv6, `localhost` /
-//! `*.localhost` / `*.local`).
+//! user-supplied URL. Two allowlist modes:
 //!
-//! Every URL must also be http(s), with no whitespace, no userinfo, no IPv6
-//! host, no backslash anywhere, no percent-encoding in the host, no trailing
-//! dot on the host, and only ASCII in the host. Each of those would let an
-//! HTTP client read or spell the host differently from the one checked here.
+//! - **Open allowlist** (`allowed_domains` contains `"*"`): any public non-private
+//!   host is permitted. All SSRF guards still apply (loopback / RFC1918 /
+//!   link-local / multicast / documentation / shared-address /
+//!   IPv4-mapped and transition IPv6, `localhost` / `*.localhost` / `*.local`).
+//! - **Strict allowlist** (any other list): only the listed domains and their
+//!   subdomains are permitted. An empty list permits no host.
+//!
+//! Both modes enforce: http(s) only, no whitespace, no userinfo, no IPv6 hosts,
+//! no backslash anywhere, no percent-encoding in the host, no trailing dot on
+//! the host, and an ASCII-only host — the last four because an HTTP client
+//! would read or spell them as a different host than the one checked here.
 //!
 //! **Alternate IP notations** (octal, hex, decimal): Rust's `IpAddr::parse`
-//! rejects them so they are treated as plain hostnames. A named allowlist
-//! refuses them at the domain check; under `"*"` they pass `validate_url` but
-//! are caught by `validate_url_with_dns_check` because they fail real-world
-//! DNS resolution.
+//! rejects them so they are treated as plain hostnames. In strict-allowlist
+//! mode they are rejected by the domain check. In open-allowlist mode they
+//! pass `validate_url` but are caught by `validate_url_with_dns_check`
+//! because they fail real-world DNS resolution.
 //!
 //! ## DNS Rebinding
 //!
