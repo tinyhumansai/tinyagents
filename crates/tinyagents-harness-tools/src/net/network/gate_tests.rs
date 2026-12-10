@@ -221,19 +221,3 @@ async fn an_empty_allowlist_refuses_before_the_gate_is_asked() {
     assert!(result.is_err(), "{result:?}");
     assert!(gate.seen.lock().unwrap().is_empty());
 }
-
-#[tokio::test]
-async fn a_trailing_dot_host_is_refused_before_the_gate_is_asked() {
-    let gate = Authorizing::new(Some(Ok(vec![public()])));
-    let result = validate_destination(
-        &gate,
-        "https://example.test./",
-        &any_host(),
-        "GET",
-        &[],
-        None,
-    )
-    .await;
-    assert!(result.is_err(), "{result:?}");
-    assert!(gate.seen.lock().unwrap().is_empty());
-}

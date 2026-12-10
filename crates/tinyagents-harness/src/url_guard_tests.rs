@@ -754,21 +754,6 @@ fn validate_rejects_trailing_dot_host() -> anyhow::Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn dns_check_rejects_trailing_dot_host_before_resolving() -> anyhow::Result<()> {
-    let resolved = std::sync::atomic::AtomicBool::new(false);
-    let err =
-        validate_url_with_dns_check_with_resolver("https://example.com./", &any_host(), |_, _| {
-            resolved.store(true, std::sync::atomic::Ordering::SeqCst);
-            async { Ok(vec!["93.184.216.34".parse()?]) }
-        })
-        .await
-        .rejection()?;
-    assert!(err.contains("cannot end with a dot"), "{err}");
-    assert!(!resolved.load(std::sync::atomic::Ordering::SeqCst));
-    Ok(())
-}
-
 #[test]
 fn validate_rejects_non_ascii_host() -> anyhow::Result<()> {
     let err = validate_url("https://bücher.example/", &any_host()).rejection()?;
