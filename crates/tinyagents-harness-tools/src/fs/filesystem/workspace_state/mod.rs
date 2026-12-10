@@ -1,22 +1,29 @@
 //! Tool: `read_workspace_state` — read-only workspace overview for Orchestrator/Planner.
 
+use super::gate::FsGate;
 use super::git_operations::config::{IGNORE_DIRTY_SUBMODULES, run_vetted_git};
+use super::git_operations::repository;
 use async_trait::async_trait;
 use serde_json::json;
 use std::path::PathBuf;
+use std::sync::Arc;
 use tinytools::{PermissionLevel, Tool, ToolResult};
 
 /// Returns a summary of the workspace: git status, file tree, recent commits.
 #[derive(Debug)]
 pub struct WorkspaceStateTool {
+    gate: Arc<dyn FsGate>,
     workspace_dir: PathBuf,
 }
 
 impl WorkspaceStateTool {
     /// A `read_workspace_state` tool reporting on `workspace_dir`.
     #[must_use]
-    pub fn new(workspace_dir: PathBuf) -> Self {
-        Self { workspace_dir }
+    pub fn new(gate: Arc<dyn FsGate>, workspace_dir: PathBuf) -> Self {
+        Self {
+            gate,
+            workspace_dir,
+        }
     }
 }
 
@@ -72,26 +79,36 @@ impl Tool for WorkspaceStateTool {
         let mut output = String::new();
         let dir = &self.workspace_dir;
 
-        // Git status
-        output.push_str("## Git Status\n");
-        match run_git(dir, &["status", "--porcelain", IGNORE_DIRTY_SUBMODULES]).await {
-            Ok(status) if status.trim().is_empty() => {
-                output.push_str("Clean working tree.\n");
+        let access = match repository::locate(dir).await {
+            Some(location) => {
+                repository::authorize(self.gate.as_ref(), dir, &location, false).await
             }
-            Ok(status) => {
-                output.push_str(&status);
-            }
-            Err(e) => {
-                output.push_str(&format!("(not a git repo or error: {e})\n"));
-            }
-        }
+            None => Ok(()),
+        };
 
-        // Recent commits
-        output.push_str(&format!("\n## Recent Commits (last {recent_commits})\n"));
-        let log_arg = format!("-{recent_commits}");
-        match run_git(dir, &["log", &log_arg, "--oneline", "--no-decorate"]).await {
-            Ok(log) => output.push_str(&log),
-            Err(e) => output.push_str(&format!("(error: {e})\n")),
+        output.push_str("## Git Status\n");
+        if let Err(refusal) = &access {
+            output.push_str(&format!("(error: {refusal})\n"));
+        } else {
+            match run_git(dir, &["status", "--porcelain", IGNORE_DIRTY_SUBMODULES]).await {
+                Ok(status) if status.trim().is_empty() => {
+                    output.push_str("Clean working tree.\n");
+                }
+                Ok(status) => {
+                    output.push_str(&status);
+                }
+                Err(e) => {
+                    output.push_str(&format!("(not a git repo or error: {e})\n"));
+                }
+            }
+
+            // Recent commits
+            output.push_str(&format!("\n## Recent Commits (last {recent_commits})\n"));
+            let log_arg = format!("-{recent_commits}");
+            match run_git(dir, &["log", &log_arg, "--oneline", "--no-decorate"]).await {
+                Ok(log) => output.push_str(&log),
+                Err(e) => output.push_str(&format!("(error: {e})\n")),
+            }
         }
 
         // Directory tree (top-level only)

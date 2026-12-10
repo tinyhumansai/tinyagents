@@ -1,11 +1,16 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use super::*;
+use crate::fs::filesystem::git_operations::repository_layouts as layouts;
+use crate::fs::filesystem::test_support::TestGate;
 use serde_json::json;
 use tempfile::TempDir;
 
 fn make_tool(dir: &TempDir) -> ReadDiffTool {
-    ReadDiffTool::new(dir.path().to_path_buf())
+    ReadDiffTool::new(
+        TestGate::supervised(dir.path().to_path_buf()),
+        dir.path().to_path_buf(),
+    )
 }
 
 #[test]
@@ -143,6 +148,18 @@ async fn a_workspace_descriptor_overrides_the_configured_directory() {
     assert!(result.output().contains("a.txt"));
 }
 
+#[tokio::test]
+async fn read_diff_refuses_a_repository_outside_the_allowed_roots() {
+    let layout = layouts::pointer_file();
+    let tool = ReadDiffTool::new(
+        TestGate::supervised(layout.allowed.clone()),
+        layout.dir.clone(),
+    );
+    let result = tool.execute(json!({"base": "HEAD"})).await.unwrap();
+    assert!(result.is_error, "{}", result.output());
+    assert!(result.output().contains(&layout.outside_marker()));
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_nested_repository_whose_config_names_a_filter_is_refused() {
@@ -150,10 +167,13 @@ async fn a_nested_repository_whose_config_names_a_filter_is_refused() {
     let fixture = NestedFilter::new();
     std::fs::write(fixture.root.path().join("top.txt"), "two\n").unwrap();
     fixture.arm();
-    let result = ReadDiffTool::new(fixture.root.path().to_path_buf())
-        .execute(json!({}))
-        .await
-        .unwrap();
+    let result = ReadDiffTool::new(
+        TestGate::supervised(fixture.root.path().to_path_buf()),
+        fixture.root.path().to_path_buf(),
+    )
+    .execute(json!({}))
+    .await
+    .unwrap();
     assert!(!fixture.ran(), "the nested filter ran");
     assert!(result.is_error, "{}", result.output());
     assert!(

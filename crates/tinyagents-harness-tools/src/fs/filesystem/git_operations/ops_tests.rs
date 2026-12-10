@@ -4,6 +4,7 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use super::repository_layouts::{self as layouts, head};
 use super::tests::{hermetic, init_git_repo, test_tool};
 use super::*;
 use crate::fs::filesystem::test_support::{AutonomyLevel, TestGate, WorkspaceContext};
@@ -365,6 +366,86 @@ async fn the_execute_wrappers_agree_and_honour_a_workspace_descriptor() {
         .await
         .unwrap();
     assert!(!with_context.is_error, "{}", with_context.output());
+}
+
+fn tool_in(gate: std::sync::Arc<TestGate>, dir: &std::path::Path) -> GitOperationsTool {
+    GitOperationsTool::new(gate, dir.to_path_buf())
+}
+
+#[tokio::test]
+async fn read_operations_refuse_a_repository_outside_the_allowed_roots() {
+    for layout in layouts::all() {
+        let tool = tool_in(TestGate::supervised(layout.allowed.clone()), &layout.dir);
+        let result = run(&tool, json!({"operation": "status"})).await;
+        assert!(result.is_error, "{}", layout.name);
+        assert!(
+            result.output().contains(&layout.outside_marker()),
+            "{}: {}",
+            layout.name,
+            result.output()
+        );
+
+        let granted = TestGate::split(layout.allowed.clone(), vec![layout.outside.clone()]);
+        let result = run(
+            &tool_in(granted, &layout.dir),
+            json!({"operation": "status"}),
+        )
+        .await;
+        assert!(!result.is_error, "{}: {}", layout.name, result.output());
+    }
+}
+
+#[tokio::test]
+async fn write_operations_leave_a_repository_outside_the_allowed_roots_unchanged() {
+    for layout in layouts::all() {
+        let before = head(&layout.outside);
+        std::fs::write(layout.dir.join("new.txt"), "n").unwrap();
+        let tool = tool_in(TestGate::supervised(layout.allowed.clone()), &layout.dir);
+
+        let added = run(&tool, json!({"operation": "add", "paths": "new.txt"})).await;
+        assert!(added.is_error, "{}: add ran", layout.name);
+        let committed = run(
+            &tool,
+            json!({"operation": "commit", "message": "from the tool"}),
+        )
+        .await;
+        assert!(committed.is_error, "{}: commit ran", layout.name);
+        assert!(
+            committed.output().contains(&layout.outside_marker()),
+            "{}: {}",
+            layout.name,
+            committed.output()
+        );
+
+        assert_eq!(head(&layout.outside), before, "{}", layout.name);
+        let log = layouts::git(&layout.outside, &["log", "--all", "--oneline"]);
+        assert!(!log.contains("from the tool"), "{}: {log}", layout.name);
+    }
+}
+
+#[tokio::test]
+async fn a_read_only_repository_allows_status_and_refuses_writes() {
+    let repo = layouts::committed_repo();
+    let before = head(repo.path());
+    std::fs::write(repo.path().join("new.txt"), "n").unwrap();
+    let gate = TestGate::with_read_only_root(repo.path().to_path_buf(), repo.path().to_path_buf());
+    let tool = tool_in(gate, repo.path());
+
+    let status = run(&tool, json!({"operation": "status"})).await;
+    assert!(!status.is_error, "{}", status.output());
+
+    let committed = run(
+        &tool,
+        json!({"operation": "commit", "message": "from the tool"}),
+    )
+    .await;
+    assert!(committed.is_error);
+    assert!(
+        committed.output().contains("may not write"),
+        "{}",
+        committed.output()
+    );
+    assert_eq!(head(repo.path()), before);
 }
 
 #[tokio::test]

@@ -1,10 +1,15 @@
 use super::*;
 use crate::fs::filesystem::git_operations::config::normalise_config_key;
+use crate::fs::filesystem::git_operations::repository_layouts as layouts;
+use crate::fs::filesystem::test_support::TestGate;
 use serde_json::json;
 use tempfile::TempDir;
 
 fn make_tool(dir: &TempDir) -> WorkspaceStateTool {
-    WorkspaceStateTool::new(dir.path().to_path_buf())
+    WorkspaceStateTool::new(
+        TestGate::supervised(dir.path().to_path_buf()),
+        dir.path().to_path_buf(),
+    )
 }
 
 #[test]
@@ -259,7 +264,9 @@ async fn lists_non_hidden_files_in_tree() {
 async fn core_worktree_is_refused_like_any_other_unrecognised_key() {
     let tmp = TempDir::new().unwrap();
     git_init(&tmp);
-    set_config(&tmp, "core.worktree", "/tmp");
+    let elsewhere = tmp.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    set_config(&tmp, "core.worktree", elsewhere.to_str().unwrap());
 
     let out = make_tool(&tmp).execute(json!({})).await.unwrap().output();
 
@@ -288,16 +295,33 @@ async fn a_worktree_scoped_command_key_is_refused() {
     assert!(out.contains("fsmonitor"), "got: {out}");
 }
 
+#[tokio::test]
+async fn workspace_state_reports_the_refusal_instead_of_another_repository() {
+    let layout = layouts::pointer_file();
+    let tool = WorkspaceStateTool::new(
+        TestGate::supervised(layout.allowed.clone()),
+        layout.dir.clone(),
+    );
+    let result = tool.execute(json!({})).await.unwrap();
+    let output = result.output();
+    assert!(!result.is_error);
+    assert!(output.contains(&layout.outside_marker()), "{output}");
+    assert!(!output.contains("outside commit"), "{output}");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_nested_repository_whose_config_names_a_filter_is_refused() {
     use crate::fs::filesystem::git_operations::submodule_tests::NestedFilter;
     let fixture = NestedFilter::new();
     fixture.arm();
-    let result = WorkspaceStateTool::new(fixture.root.path().to_path_buf())
-        .execute(json!({}))
-        .await
-        .unwrap();
+    let result = WorkspaceStateTool::new(
+        TestGate::supervised(fixture.root.path().to_path_buf()),
+        fixture.root.path().to_path_buf(),
+    )
+    .execute(json!({}))
+    .await
+    .unwrap();
     assert!(!fixture.ran(), "the nested filter ran");
     assert!(
         result.output().contains("filter.x.clean"),

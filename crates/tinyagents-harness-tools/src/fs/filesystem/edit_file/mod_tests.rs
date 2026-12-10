@@ -314,3 +314,26 @@ async fn edit_honours_the_file_state_guard_and_records_its_write() {
     assert!(!result.is_error, "{}", result.output());
     assert!(crate::fs::file_state::check_stale_read(&agent, &target).is_none());
 }
+
+#[tokio::test]
+async fn edit_refuses_a_file_in_a_read_only_root() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("f.txt"), "alpha bravo").unwrap();
+    let gate = TestGate::with_read_only_root(dir.path().to_path_buf(), dir.path().to_path_buf());
+
+    let result = EditFileTool::new(gate)
+        .execute(json!({"path": "f.txt", "old_string": "bravo", "new_string": "charlie"}))
+        .await
+        .unwrap();
+
+    assert!(result.is_error);
+    assert!(
+        result.output().contains("not allowed"),
+        "{}",
+        result.output()
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("f.txt")).unwrap(),
+        "alpha bravo"
+    );
+}

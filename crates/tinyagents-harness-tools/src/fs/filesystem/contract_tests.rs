@@ -35,8 +35,11 @@ fn tools() -> Vec<(&'static str, Box<dyn Tool>)> {
         ("glob_search", Box::new(GlobTool::new(gate.clone()))),
         ("grep", Box::new(GrepTool::new(gate.clone()))),
         ("image_info", Box::new(ImageInfoTool::new(gate.clone()))),
-        ("list_files", Box::new(ListFilesTool::new(gate))),
-        ("read_diff", Box::new(ReadDiffTool::new(workspace.clone()))),
+        ("list_files", Box::new(ListFilesTool::new(gate.clone()))),
+        (
+            "read_diff",
+            Box::new(ReadDiffTool::new(gate.clone(), workspace.clone())),
+        ),
         (
             "run_linter",
             Box::new(RunLinterTool::new(workspace.clone())),
@@ -48,7 +51,7 @@ fn tools() -> Vec<(&'static str, Box<dyn Tool>)> {
         ),
         (
             "read_workspace_state",
-            Box::new(WorkspaceStateTool::new(workspace)),
+            Box::new(WorkspaceStateTool::new(gate, workspace)),
         ),
     ]
 }

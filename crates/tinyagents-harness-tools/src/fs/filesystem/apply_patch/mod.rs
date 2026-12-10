@@ -14,7 +14,7 @@
 //! containing `x`). An empty `old_string` against a file that *does* exist is
 //! still an error — "replace nothing" is ambiguous, not a create.
 
-use super::gate::{FsGate, gate_for_context};
+use super::gate::{FsGate, gate_for_context, validate_existing_for_write};
 use crate::fs::file_state;
 use async_trait::async_trait;
 use serde_json::json;
@@ -302,7 +302,7 @@ impl ApplyPatchTool {
                         }
                     }
                 } else {
-                    match path_policy.validate_path(&edit.path).await {
+                    match validate_existing_for_write(path_policy.as_ref(), &edit.path).await {
                         Ok(p) => p,
                         Err(msg) => {
                             return Ok(ToolResult::error(format!("edit[{}]: {msg}", edit.index)));

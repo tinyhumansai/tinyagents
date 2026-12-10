@@ -6,7 +6,7 @@
 //! exactly once in the file (so the model can't accidentally edit
 //! every match). Set `replace_all` to override.
 
-use super::gate::{FsGate, gate_for_context};
+use super::gate::{FsGate, gate_for_context, validate_existing_for_write};
 use crate::fs::file_state;
 use async_trait::async_trait;
 use serde_json::json;
@@ -161,8 +161,7 @@ impl EditFileTool {
             )));
         }
 
-        // Security check: validate path string, resolve symlinks, confirm workspace containment.
-        let resolved = match path_policy.validate_path(path).await {
+        let resolved = match validate_existing_for_write(path_policy.as_ref(), path).await {
             Ok(p) => p,
             Err(msg) => return Ok(ToolResult::error(msg)),
         };

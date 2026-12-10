@@ -646,3 +646,64 @@ async fn apply_patch_restores_earlier_writes_when_a_later_write_fails() {
         "no iteration wrote a file before the failing one"
     );
 }
+
+#[tokio::test]
+async fn apply_patch_refuses_an_existing_file_in_a_read_only_root() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("f.txt"), "alpha bravo").unwrap();
+    let gate = TestGate::with_read_only_root(dir.path().to_path_buf(), dir.path().to_path_buf());
+
+    let result = ApplyPatchTool::new(gate)
+        .execute(json!({
+            "edits": [{ "path": "f.txt", "old_string": "bravo", "new_string": "charlie" }]
+        }))
+        .await
+        .unwrap();
+
+    assert!(result.is_error);
+    assert!(
+        result.output().contains("not allowed"),
+        "{}",
+        result.output()
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("f.txt")).unwrap(),
+        "alpha bravo"
+    );
+}
+
+#[tokio::test]
+async fn apply_patch_writes_nothing_when_one_file_is_read_only() {
+    let writable = tempfile::tempdir().unwrap();
+    let read_only = tempfile::tempdir().unwrap();
+    std::fs::write(writable.path().join("a.txt"), "one").unwrap();
+    std::fs::write(read_only.path().join("b.txt"), "two").unwrap();
+    let gate = TestGate::with_read_only_root(
+        writable.path().to_path_buf(),
+        read_only.path().to_path_buf(),
+    );
+
+    let result = ApplyPatchTool::new(gate)
+        .execute(json!({
+            "edits": [
+                { "path": "a.txt", "old_string": "one", "new_string": "ONE" },
+                {
+                    "path": read_only.path().join("b.txt").to_string_lossy(),
+                    "old_string": "two",
+                    "new_string": "TWO"
+                }
+            ]
+        }))
+        .await
+        .unwrap();
+
+    assert!(result.is_error);
+    assert_eq!(
+        std::fs::read_to_string(writable.path().join("a.txt")).unwrap(),
+        "one"
+    );
+    assert_eq!(
+        std::fs::read_to_string(read_only.path().join("b.txt")).unwrap(),
+        "two"
+    );
+}
