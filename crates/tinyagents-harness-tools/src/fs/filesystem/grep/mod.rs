@@ -9,7 +9,7 @@ use super::gate::{FsGate, gate_for_context};
 use async_trait::async_trait;
 use regex::Regex;
 use serde_json::json;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tinytools::ToolRunContext;
 use tinytools::{PermissionLevel, Tool, ToolCallOptions, ToolResult};
@@ -141,7 +141,13 @@ impl GrepTool {
 
         let workspace = path_policy.action_dir().to_path_buf();
         let result = tokio::task::spawn_blocking(move || {
-            scan_for_matches(&resolved_root, &workspace, &regex, max_matches)
+            scan_for_matches(
+                &resolved_root,
+                &workspace,
+                path_policy.as_ref(),
+                &regex,
+                max_matches,
+            )
         })
         .await
         .map_err(|e| anyhow::anyhow!("scan task failed: {e}"))?;
@@ -176,17 +182,22 @@ fn build_regex(pattern: &str, case_insensitive: bool) -> Result<Regex, regex::Er
     }
 }
 
+/// Walk `root` and return `path:line:text` matches.
+///
+/// Every file is checked with [`FsGate::paths_string_allowed`] (one batch call
+/// per search) before it is read, on the same path string the readers would
+/// be handed, so `grep` never reads a file `file_read` would refuse (host
+/// internal state, forbidden trees). A batch answer of the wrong length
+/// refuses every file.
 fn scan_for_matches(
     root: &Path,
     workspace: &Path,
+    gate: &dyn FsGate,
     regex: &Regex,
     max_matches: usize,
 ) -> (Vec<String>, usize, bool) {
-    let mut matches: Vec<String> = Vec::new();
-    let mut scanned = 0usize;
-    let mut truncated = false;
-
-    'outer: for entry in WalkDir::new(root)
+    let mut files: Vec<(PathBuf, String)> = Vec::new();
+    for entry in WalkDir::new(root)
         .follow_links(false)
         .into_iter()
         .filter_entry(|e| !is_skipped(e.file_name().to_string_lossy().as_ref()))
@@ -195,16 +206,42 @@ fn scan_for_matches(
         if !entry.file_type().is_file() {
             continue;
         }
-        let path = entry.path();
         let Ok(meta) = entry.metadata() else { continue };
         if meta.len() > MAX_FILE_BYTES {
             continue;
         }
-        let Ok(contents) = std::fs::read_to_string(path) else {
+        let path = entry.path().to_path_buf();
+        let display = match path.strip_prefix(workspace) {
+            Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
+            Err(_) => path.to_string_lossy().to_string(),
+        };
+        files.push((path, display));
+    }
+
+    let displays: Vec<String> = files.iter().map(|(_, display)| display.clone()).collect();
+    let verdicts = gate.paths_string_allowed(&displays);
+    if verdicts.len() != files.len() {
+        log::warn!(
+            "[tools:grep] gate answered {} verdict(s) for {} file(s); reading none",
+            verdicts.len(),
+            files.len()
+        );
+        files.clear();
+    }
+
+    let mut matches: Vec<String> = Vec::new();
+    let mut scanned = 0usize;
+    let mut truncated = false;
+    'outer: for ((path, display), allowed) in files.into_iter().zip(verdicts) {
+        if !allowed {
+            log::trace!("[tools:grep] file filtered by policy: '{display}'");
+            continue;
+        }
+        let Ok(contents) = std::fs::read_to_string(&path) else {
             continue;
         };
         scanned += 1;
-        let rel = path.strip_prefix(workspace).unwrap_or(path);
+        let rel = path.strip_prefix(workspace).unwrap_or(&path);
         for (lineno, line) in contents.lines().enumerate() {
             if regex.is_match(line) {
                 // `MAX_LINE_BYTES` is a BYTE budget — use the byte-aware

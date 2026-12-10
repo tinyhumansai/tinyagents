@@ -52,3 +52,38 @@ async fn non_utf8_files_are_skipped_and_others_still_match() {
     assert!(r.output().contains("t.txt"), "{}", r.output());
     assert!(!r.output().contains("bin.dat"));
 }
+
+fn seed_matching(dir: &std::path::Path, n: usize) {
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    for i in 0..n {
+        std::fs::write(dir.join(format!("sub/f{i}.txt")), "needle").unwrap();
+    }
+}
+
+#[tokio::test]
+async fn grep_asks_the_gate_once_per_search_before_reading() {
+    let dir = TempDir::new().unwrap();
+    seed_matching(dir.path(), 12);
+    let wrap = WrapGate::new(TestGate::supervised(dir.path().to_path_buf()));
+    let calls = wrap.batch_calls();
+    let tool = GrepTool::new(wrap.arc());
+    let r = tool.execute(json!({"pattern": "needle"})).await.unwrap();
+    assert!(!r.is_error, "{}", r.output());
+    assert!(
+        r.output().starts_with("12 match(es); scanned 12 file(s)"),
+        "{}",
+        r.output()
+    );
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn grep_reads_no_file_when_the_gate_batch_answer_has_the_wrong_length() {
+    let dir = TempDir::new().unwrap();
+    seed_matching(dir.path(), 5);
+    let wrap = WrapGate::new(TestGate::supervised(dir.path().to_path_buf())).wrong_length_batch();
+    let tool = GrepTool::new(wrap.arc());
+    let r = tool.execute(json!({"pattern": "needle"})).await.unwrap();
+    assert!(!r.is_error, "{}", r.output());
+    assert_eq!(r.output().trim(), "0 match(es); scanned 0 file(s)");
+}
