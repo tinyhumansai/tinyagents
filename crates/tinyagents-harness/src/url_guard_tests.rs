@@ -144,16 +144,6 @@ fn validate_rejects_userinfo() -> anyhow::Result<()> {
     Ok(())
 }
 
-// Empty allowed_domains = open mode: any public host is permitted.
-// This keeps web-fetch working when no domain list is configured and
-// makes behaviour consistent between default and external-LLM routing.
-// (#2700)
-#[test]
-fn validate_empty_allowlist_allows_public_host() {
-    assert!(validate_url("https://example.com", &[]).is_ok());
-    assert!(validate_url("https://www.cnbc.com/markets", &[]).is_ok());
-}
-
 #[test]
 fn validate_empty_allowlist_still_blocks_private_hosts() -> anyhow::Result<()> {
     let err = validate_url("https://192.168.1.5", &[]).rejection()?;
@@ -164,40 +154,16 @@ fn validate_empty_allowlist_still_blocks_private_hosts() -> anyhow::Result<()> {
     Ok(())
 }
 
-// ── normalize_allowed_domains: fail-closed on malformed-only input ──
-
 #[test]
-fn normalize_all_invalid_entries_stays_fail_closed() {
-    // A non-empty list that fully normalizes to nothing must NOT produce
-    // an empty slice (which would silently enter open mode). (#2738)
-    let got = normalize_allowed_domains(vec!["   ".into(), "https://".into()]);
-    assert!(
-        !got.is_empty(),
-        "normalized result must be non-empty to stay in strict mode"
-    );
-    // The sentinel must not match any real public host.
-    assert!(
-        !host_matches_allowlist("example.com", &got),
-        "sentinel must not grant access to real hosts"
-    );
-    assert!(
-        !host_matches_allowlist("api.example.com", &got),
-        "sentinel must not grant access to subdomains"
-    );
-}
-
-#[test]
-fn normalize_empty_input_stays_empty_for_open_mode() {
-    // Explicitly empty input should return empty (open mode is intentional).
+fn normalize_empty_input_stays_empty() {
     assert_eq!(normalize_allowed_domains(vec![]).len(), 0);
 }
 
 #[tokio::test]
-async fn dns_check_with_empty_allowlist_allows_public_resolved_host() -> anyhow::Result<()> {
-    // Open mode (empty allowlist) must still pass DNS check for public IPs.
+async fn dns_check_with_wildcard_allows_public_resolved_host() -> anyhow::Result<()> {
     let got = validate_url_with_dns_check_with_resolver(
         "https://example.com",
-        &[],
+        &any_host(),
         |host, port| async move {
             assert_eq!(host, "example.com");
             assert_eq!(port, 443);
@@ -210,11 +176,12 @@ async fn dns_check_with_empty_allowlist_allows_public_resolved_host() -> anyhow:
 }
 
 #[tokio::test]
-async fn dns_check_with_empty_allowlist_blocks_private_resolved_ip() -> anyhow::Result<()> {
-    // Even in open mode, DNS rebinding to a private IP must be blocked.
-    let err = validate_url_with_dns_check_with_resolver("https://example.com", &[], |_, _| async {
-        Ok(vec!["10.0.0.1".parse()?])
-    })
+async fn dns_check_with_wildcard_blocks_private_resolved_ip() -> anyhow::Result<()> {
+    let err = validate_url_with_dns_check_with_resolver(
+        "https://example.com",
+        &any_host(),
+        |_, _| async { Ok(vec!["10.0.0.1".parse()?]) },
+    )
     .await
     .rejection()?;
     assert!(err.contains("DNS rebinding blocked"));
@@ -228,7 +195,7 @@ async fn dns_check_resolver_failure_is_a_refusal_not_a_pass_through() -> anyhow:
     // allowed.
     let err = validate_url_with_dns_check_with_resolver(
         "https://this-host-does-not-exist.invalid",
-        &[],
+        &any_host(),
         |host, _port| async move { anyhow::bail!("DNS resolution failed for '{host}': NXDOMAIN") },
     )
     .await
@@ -242,9 +209,11 @@ async fn dns_check_resolver_returning_no_addresses_is_a_refusal() -> anyhow::Res
     // A resolver that answers with zero addresses (some stub resolvers do
     // this instead of erroring) must not be treated as "no IPs to check,
     // therefore allowed".
-    let err = validate_url_with_dns_check_with_resolver("https://example.com", &[], |_, _| async {
-        Ok(Vec::new())
-    })
+    let err = validate_url_with_dns_check_with_resolver(
+        "https://example.com",
+        &any_host(),
+        |_, _| async { Ok(Vec::new()) },
+    )
     .await
     .rejection()?;
     assert!(err.contains("DNS resolution returned no addresses"));
@@ -391,18 +360,21 @@ fn classifies_mapped_and_compatible_ipv4_addresses() {
 
 #[tokio::test]
 async fn dns_check_rejects_private_ipv4_inside_transition_address() -> anyhow::Result<()> {
-    let err = validate_url_with_dns_check_with_resolver("https://example.com", &[], |_, _| async {
-        Ok(vec!["2002:a00:1::".parse()?])
-    })
+    let err = validate_url_with_dns_check_with_resolver(
+        "https://example.com",
+        &any_host(),
+        |_, _| async { Ok(vec!["2002:a00:1::".parse()?]) },
+    )
     .await
     .rejection()?;
     assert!(err.contains("DNS rebinding blocked"));
 
-    let allowed =
-        validate_url_with_dns_check_with_resolver("https://example.com", &[], |_, _| async {
-            Ok(vec!["2002:808:808::".parse()?])
-        })
-        .await?;
+    let allowed = validate_url_with_dns_check_with_resolver(
+        "https://example.com",
+        &any_host(),
+        |_, _| async { Ok(vec!["2002:808:808::".parse()?]) },
+    )
+    .await?;
     assert_eq!(allowed.addrs[0].ip().to_string(), "2002:808:808::");
     Ok(())
 }
@@ -690,14 +662,14 @@ fn validate_rejects_backslash_authority_smuggling() -> anyhow::Result<()> {
     let smuggled = "http://127.0.0.1\\.example.com/";
     let err = validate_url(smuggled, &allow).rejection()?;
     assert!(err.contains("backslash"), "got: {err}");
-    let err = validate_url(smuggled, &[]).rejection()?;
+    let err = validate_url(smuggled, &any_host()).rejection()?;
     assert!(err.contains("backslash"), "got: {err}");
     Ok(())
 }
 
 #[test]
 fn validate_rejects_backslash_anywhere() -> anyhow::Result<()> {
-    let err = validate_url("https://example.com/a\\b", &[]).rejection()?;
+    let err = validate_url("https://example.com/a\\b", &any_host()).rejection()?;
     assert!(err.contains("backslash"), "got: {err}");
     Ok(())
 }
@@ -712,7 +684,7 @@ fn extract_host_and_port_reject_backslash() {
 #[test]
 fn validate_rejects_percent_encoded_host() -> anyhow::Result<()> {
     // WHATWG percent-decodes the host, so this is 127.0.0.1 on the wire.
-    let err = validate_url("http://%31%32%37.0.0.1/", &[]).rejection()?;
+    let err = validate_url("http://%31%32%37.0.0.1/", &any_host()).rejection()?;
     assert!(err.contains("percent-encoded"), "got: {err}");
     let allow = vec!["example.com".to_string()];
     let err = validate_url("http://evil%2eexample.com/", &allow).rejection()?;
@@ -728,7 +700,7 @@ fn extract_host_and_port_reject_percent_encoded_authority() {
 
 #[test]
 fn validate_allows_percent_encoding_outside_the_authority() -> anyhow::Result<()> {
-    let got = validate_url("https://example.com/search?q=a%20b#x%2F", &[])?;
+    let got = validate_url("https://example.com/search?q=a%20b#x%2F", &any_host())?;
     assert_eq!(got, "https://example.com/search?q=a%20b#x%2F");
     Ok(())
 }
@@ -737,7 +709,7 @@ fn validate_allows_percent_encoding_outside_the_authority() -> anyhow::Result<()
 async fn dns_check_returns_exactly_the_vetted_addresses() -> anyhow::Result<()> {
     let got = validate_url_with_dns_check_with_resolver(
         "https://API.example.com:8443/v1",
-        &[],
+        &any_host(),
         |_, _| async {
             Ok(vec![
                 "93.184.216.34".parse()?,
@@ -763,8 +735,65 @@ async fn dns_check_returns_exactly_the_vetted_addresses() -> anyhow::Result<()> 
 #[tokio::test]
 async fn dns_check_pins_an_ip_literal_host_to_itself() -> anyhow::Result<()> {
     // IP literals skip DNS entirely, so this stays network-free.
-    let got = validate_url_with_dns_check("http://93.184.216.34/page", &[]).await?;
+    let got = validate_url_with_dns_check("http://93.184.216.34/page", &any_host()).await?;
     assert_eq!(got.host, "93.184.216.34");
     assert_eq!(got.addrs, vec!["93.184.216.34:80".parse()?]);
+    Ok(())
+}
+
+fn any_host() -> Vec<String> {
+    vec!["*".to_string()]
+}
+
+#[test]
+fn validate_rejects_trailing_dot_host() -> anyhow::Result<()> {
+    for url in ["https://example.com./", "https://example.com.:8443/x"] {
+        let err = validate_url(url, &any_host()).rejection()?;
+        assert!(err.contains("cannot end with a dot"), "{url}: {err}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn dns_check_rejects_trailing_dot_host_before_resolving() -> anyhow::Result<()> {
+    let resolved = std::sync::atomic::AtomicBool::new(false);
+    let err =
+        validate_url_with_dns_check_with_resolver("https://example.com./", &any_host(), |_, _| {
+            resolved.store(true, std::sync::atomic::Ordering::SeqCst);
+            async { Ok(vec!["93.184.216.34".parse()?]) }
+        })
+        .await
+        .rejection()?;
+    assert!(err.contains("cannot end with a dot"), "{err}");
+    assert!(!resolved.load(std::sync::atomic::Ordering::SeqCst));
+    Ok(())
+}
+
+#[test]
+fn validate_rejects_non_ascii_host() -> anyhow::Result<()> {
+    let err = validate_url("https://bücher.example/", &any_host()).rejection()?;
+    assert!(err.contains("must be ASCII"), "{err}");
+    assert!(validate_url("https://xn--bcher-kva.example/", &any_host()).is_ok());
+    Ok(())
+}
+
+#[test]
+fn validate_empty_allowlist_refuses_every_host() -> anyhow::Result<()> {
+    for url in ["https://example.com", "https://www.cnbc.com/markets"] {
+        let err = validate_url(url, &[]).rejection()?;
+        assert!(
+            err.contains("isn't in your allowed websites"),
+            "{url}: {err}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn normalize_all_invalid_entries_refuses_every_host() -> anyhow::Result<()> {
+    let got = normalize_allowed_domains(vec!["  ".into()]);
+    assert!(got.is_empty(), "{got:?}");
+    let err = validate_url("https://example.com", &got).rejection()?;
+    assert!(err.contains("isn't in your allowed websites"), "{err}");
     Ok(())
 }
