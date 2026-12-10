@@ -143,6 +143,30 @@ fn write_mcp_http_config_emits_http_url_with_bearer_header() {
     assert!(server.get("command").is_none());
 }
 
+#[cfg(unix)]
+fn group_and_other_bits(path: &std::path::Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .expect("metadata")
+        .permissions()
+        .mode()
+        & 0o077
+}
+
+#[cfg(unix)]
+#[test]
+fn turn_scratch_dir_and_files_are_owner_only() {
+    let scratch = create_scratch_dir().expect("scratch dir");
+    let addr: std::net::SocketAddr = "127.0.0.1:54321".parse().unwrap();
+    let config = write_mcp_http_config(scratch.path(), addr, "tok-abc123").expect("write config");
+    let args = append_system_prompt_args(scratch.path(), Some("system prompt")).expect("prompt");
+    let prompt = std::path::Path::new(&args[1]);
+
+    assert_eq!(group_and_other_bits(scratch.path()), 0);
+    assert_eq!(group_and_other_bits(&config), 0);
+    assert_eq!(group_and_other_bits(prompt), 0);
+}
+
 #[test]
 fn ephemeral_calls_disable_session_persistence_and_durable_calls_keep_resume_args() {
     let mut ephemeral = vec!["-p".to_string()];

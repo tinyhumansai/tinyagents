@@ -817,3 +817,27 @@ async fn the_fetch_connects_to_the_pinned_address() {
         .unwrap();
     assert!(!result.is_error, "{result:?}");
 }
+
+#[tokio::test]
+async fn an_endless_body_stops_at_the_markup_ceiling() {
+    let url = crate::net::network::test_support::serve_endless("text/plain").await;
+    let result = tokio::time::timeout(
+        Duration::from_secs(10),
+        fetch(test_security(), vec![], None, None).fetch_validated(
+            &pinned_to_local(&url),
+            1_000,
+            false,
+        ),
+    )
+    .await
+    .expect("reading stops at the ceiling instead of draining the body")
+    .unwrap();
+    let output = result.output();
+    assert!(!result.is_error, "{output}");
+    assert!(output.contains(" output_capped_at=1000B"), "{output}");
+    assert!(
+        output.contains(&format!(" markup_truncated_at={EXTRACTOR_INPUT_CEILING}B")),
+        "{output}"
+    );
+    assert!(output.ends_with(&"a".repeat(1_000)), "{output}");
+}

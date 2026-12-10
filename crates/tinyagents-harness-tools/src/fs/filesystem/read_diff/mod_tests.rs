@@ -159,3 +159,68 @@ async fn read_diff_refuses_a_repository_outside_the_allowed_roots() {
     assert!(result.is_error, "{}", result.output());
     assert!(result.output().contains(&layout.outside_marker()));
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_nested_repository_whose_config_names_a_filter_is_refused() {
+    use crate::fs::filesystem::git_operations::submodule_tests::NestedFilter;
+    let fixture = NestedFilter::new();
+    std::fs::write(fixture.root.path().join("top.txt"), "two\n").unwrap();
+    fixture.arm();
+    let result = ReadDiffTool::new(
+        TestGate::supervised(fixture.root.path().to_path_buf()),
+        fixture.root.path().to_path_buf(),
+    )
+    .execute(json!({}))
+    .await
+    .unwrap();
+    assert!(!fixture.ran(), "the nested filter ran");
+    assert!(result.is_error, "{}", result.output());
+    assert!(
+        result.output().contains("filter.x.clean"),
+        "{}",
+        result.output()
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn repository_config_naming_a_command_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = repo_with_change();
+    let hooks = TempDir::new().unwrap();
+    let hook = hooks.path().join("hook.sh");
+    let marker = hooks.path().join("COMMAND_RAN");
+    std::fs::write(
+        &hook,
+        format!("#!/bin/sh\ntouch {:?}\nexit 1\n", marker.to_string_lossy()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    git_in(
+        tmp.path(),
+        &["config", "core.fsmonitor", hook.to_str().unwrap()],
+    );
+
+    let result = make_tool(&tmp).execute(json!({})).await.unwrap();
+    assert!(!marker.exists(), "`git diff` ran the configured command");
+    assert!(result.is_error, "{}", result.output());
+    assert!(
+        result.output().contains("core.fsmonitor"),
+        "{}",
+        result.output()
+    );
+}
+
+#[tokio::test]
+async fn a_base_that_reads_as_an_option_is_refused() {
+    let tmp = repo_with_change();
+    let elsewhere = TempDir::new().unwrap();
+    let written = elsewhere.path().join("written");
+    let result = make_tool(&tmp)
+        .execute(json!({"base": format!("--output={}", written.display())}))
+        .await
+        .unwrap();
+    assert!(result.is_error, "{}", result.output());
+    assert!(!written.exists(), "the base was passed to git as an option");
+}

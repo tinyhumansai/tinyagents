@@ -308,3 +308,24 @@ async fn workspace_state_reports_the_refusal_instead_of_another_repository() {
     assert!(output.contains(&layout.outside_marker()), "{output}");
     assert!(!output.contains("outside commit"), "{output}");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_nested_repository_whose_config_names_a_filter_is_refused() {
+    use crate::fs::filesystem::git_operations::submodule_tests::NestedFilter;
+    let fixture = NestedFilter::new();
+    fixture.arm();
+    let result = WorkspaceStateTool::new(
+        TestGate::supervised(fixture.root.path().to_path_buf()),
+        fixture.root.path().to_path_buf(),
+    )
+    .execute(json!({}))
+    .await
+    .unwrap();
+    assert!(!fixture.ran(), "the nested filter ran");
+    assert!(
+        result.output().contains("filter.x.clean"),
+        "{}",
+        result.output()
+    );
+}

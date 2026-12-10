@@ -1,5 +1,7 @@
 //! Label canonicalisation shared by the thread stores.
 
+use std::collections::HashSet;
+
 /// Default labels for a thread whose upsert carried none, inferred from its
 /// id namespace (proactive briefings/notifications vs ordinary chats).
 pub(super) fn infer_labels(thread_id: &str) -> Vec<String> {
@@ -14,6 +16,7 @@ pub(super) fn infer_labels(thread_id: &str) -> Vec<String> {
 
 /// Canonicalise legacy label spellings into their current buckets and dedupe.
 pub(super) fn normalize_labels(labels: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::with_capacity(labels.len());
     let mut normalized = Vec::with_capacity(labels.len());
     for label in labels {
         let next = match label.as_str() {
@@ -24,7 +27,7 @@ pub(super) fn normalize_labels(labels: Vec<String>) -> Vec<String> {
             "agent-task" | "worker" => "tasks".to_string(),
             _ => label,
         };
-        if !normalized.contains(&next) {
+        if seen.insert(next.clone()) {
             normalized.push(next);
         }
     }

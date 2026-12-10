@@ -109,7 +109,10 @@ impl Tool for AskClarificationTool {
             output.push_str(&format!("\n\nOptions: {opts}"));
         }
 
-        tracing::info!("[ask_clarification] question: {question}");
+        tracing::info!(
+            question_len = question.len(),
+            "[ask_clarification] question asked"
+        );
 
         Ok(ToolResult::success(output))
     }

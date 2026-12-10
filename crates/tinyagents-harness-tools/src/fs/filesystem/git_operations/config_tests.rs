@@ -332,7 +332,7 @@ async fn hardened_git_neutralises_hookspath_even_if_the_allowlist_check_never_ra
     .success();
     assert!(staged, "failed to stage the test file");
 
-    let output = super::hardened_git(tmp.path())
+    let output = super::config::hardened_git(tmp.path())
         .args(["commit", "-m", "msg"])
         .output()
         .await
@@ -397,7 +397,7 @@ async fn hardened_git_neutralises_forced_commit_signing() {
     .success();
     assert!(staged, "failed to stage the test file");
 
-    let output = super::hardened_git(tmp.path())
+    let output = super::config::hardened_git(tmp.path())
         .args(["commit", "-m", "msg"])
         .output()
         .await
@@ -408,7 +408,7 @@ async fn hardened_git_neutralises_forced_commit_signing() {
         String::from_utf8_lossy(&output.stderr)
     );
 
-    let commit_object = super::hardened_git(tmp.path())
+    let commit_object = super::config::hardened_git(tmp.path())
         .args(["cat-file", "-p", "HEAD"])
         .output()
         .await

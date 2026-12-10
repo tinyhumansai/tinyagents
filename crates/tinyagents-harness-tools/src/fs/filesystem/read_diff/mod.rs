@@ -1,6 +1,7 @@
 //! Tool: `read_diff` — structured git diff output for the Critic archetype.
 
 use super::gate::{FsGate, gate_for_context};
+use super::git_operations::config::{IGNORE_DIRTY_SUBMODULES, run_vetted_git};
 use super::git_operations::repository;
 use async_trait::async_trait;
 use serde_json::json;
@@ -106,15 +107,27 @@ impl Tool for ReadDiffTool {
             .unwrap_or(false);
         let path_filter = args.get("path_filter").and_then(|v| v.as_str());
 
-        let mut git_args = vec!["diff", "--stat", "-p"];
+        if base.is_some_and(|b| b.starts_with('-')) {
+            return Ok(ToolResult::error(
+                "Invalid base: a ref cannot start with '-'",
+            ));
+        }
+
+        let mut git_args = vec![
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            IGNORE_DIRTY_SUBMODULES,
+            "--stat",
+            "-p",
+        ];
 
         if staged {
             git_args.push("--cached");
         }
 
-        let base_str = base.map(std::string::ToString::to_string);
-        if let Some(ref bs) = base_str {
-            git_args.push(bs);
+        if let Some(base) = base {
+            git_args.push(base);
         }
 
         if let Some(pf) = path_filter {
@@ -128,11 +141,10 @@ impl Tool for ReadDiffTool {
             "[read_diff] running git diff"
         );
 
-        let output = tokio::process::Command::new("git")
-            .args(&git_args)
-            .current_dir(&workspace_dir)
-            .output()
-            .await?;
+        let output = match run_vetted_git(&workspace_dir, &git_args).await {
+            Ok(output) => output,
+            Err(error) => return Ok(ToolResult::error(error.to_string())),
+        };
 
         if output.status.success() {
             let diff = String::from_utf8_lossy(&output.stdout);
