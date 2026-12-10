@@ -24,7 +24,7 @@ fn tools() -> Vec<(&'static str, Box<dyn Tool>)> {
             "curl",
             Box::new(CurlTool::new(
                 gate.clone(),
-                vec![],
+                vec!["*".into()],
                 PathBuf::from("."),
                 "downloads".into(),
                 1024,
@@ -35,7 +35,7 @@ fn tools() -> Vec<(&'static str, Box<dyn Tool>)> {
             "http_request",
             Box::new(HttpRequestTool::new(
                 gate.clone(),
-                vec![],
+                vec!["*".into()],
                 1024,
                 30,
                 DEFAULT_LIMITS,
@@ -49,7 +49,7 @@ fn tools() -> Vec<(&'static str, Box<dyn Tool>)> {
             "web_fetch",
             Box::new(WebFetchTool::new(
                 gate,
-                vec![],
+                vec!["*".into()],
                 None,
                 None,
                 DEFAULT_LIMITS,
@@ -95,7 +95,7 @@ fn every_tool_advertises_exactly_its_pinned_contract() {
 fn web_fetch_with_a_host_property_extends_only_the_properties() {
     let tool = WebFetchTool::new(
         TestNetGate::supervised(),
-        vec![],
+        vec!["*".into()],
         None,
         None,
         DEFAULT_LIMITS,
@@ -116,9 +116,16 @@ fn only_the_approval_gated_tools_route_through_approval() {
         (AutonomyLevel::ReadOnly, false),
     ] {
         let gate = TestNetGate::with(autonomy, 100);
-        let curl = CurlTool::new(gate.clone(), vec![], ".".into(), "d".into(), 1, 1);
-        let http = HttpRequestTool::new(gate.clone(), vec![], 1, 1, DEFAULT_LIMITS);
-        let fetch = WebFetchTool::new(gate, vec![], None, None, DEFAULT_LIMITS, Arc::new(TestHtml));
+        let curl = CurlTool::new(gate.clone(), vec!["*".into()], ".".into(), "d".into(), 1, 1);
+        let http = HttpRequestTool::new(gate.clone(), vec!["*".into()], 1, 1, DEFAULT_LIMITS);
+        let fetch = WebFetchTool::new(
+            gate,
+            vec!["*".into()],
+            None,
+            None,
+            DEFAULT_LIMITS,
+            Arc::new(TestHtml),
+        );
         assert_eq!(curl.external_effect_with_args(&args), prompts);
         assert_eq!(http.external_effect_with_args(&args), prompts);
         assert!(!fetch.external_effect_with_args(&args));

@@ -53,7 +53,7 @@ fn a_host_can_opt_the_schema_into_extra_optional_arguments() {
             .contains(&json!("summary_focus"))
     );
     // Without the opt-in the schema is exactly the base one.
-    let plain = fetch(test_security(), vec![], None, None).parameters_schema();
+    let plain = fetch(test_security(), vec!["*".into()], None, None).parameters_schema();
     assert!(plain["properties"].get("summary_focus").is_none());
 }
 
@@ -183,7 +183,7 @@ async fn an_empty_content_type_does_not_veto_detection() {
 
 #[test]
 fn the_schema_offers_the_raw_escape_hatch() {
-    let tool = fetch(test_security(), vec![], None, None);
+    let tool = fetch(test_security(), vec!["*".into()], None, None);
     let schema = tool.parameters_schema();
     assert!(
         schema["properties"].get("raw").is_some(),
@@ -198,7 +198,7 @@ fn the_schema_offers_the_raw_escape_hatch() {
 
 #[test]
 fn the_declared_cap_is_sized_for_extracted_markdown_not_raw_markup() {
-    let tool = fetch(test_security(), vec![], None, None);
+    let tool = fetch(test_security(), vec!["*".into()], None, None);
     let cap = tool
         .max_result_size_chars()
         .expect("web_fetch declares a cap");
@@ -282,7 +282,7 @@ async fn an_outgoing_request_carries_a_user_agent() {
             .unwrap();
     });
 
-    let tool = fetch(test_security(), vec![], None, None);
+    let tool = fetch(test_security(), vec!["*".into()], None, None);
     let result = tool
         .fetch_validated(
             &pinned_to_local(&format!("http://{addr}/")),
@@ -313,7 +313,7 @@ fn http_response(status_line: &str, headers: &str, body: &str) -> String {
 
 async fn fetch_canned(response: String) -> ToolResult {
     let url = serve_once(&response).await;
-    fetch(test_security(), vec![], None, None)
+    fetch(test_security(), vec!["*".into()], None, None)
         .fetch_validated(&pinned_to_local(&url), 1_000_000, false)
         .await
         .unwrap()
@@ -565,7 +565,7 @@ fn the_schema_says_which_side_of_the_extractor_it_bounds() {
     // The description is a caller's only account of what the knob does, and
     // the old wording ("Truncate body at this many bytes") is what made
     // lowering it look free.
-    let tool = fetch(test_security(), vec![], None, None);
+    let tool = fetch(test_security(), vec!["*".into()], None, None);
     let schema = tool.parameters_schema();
     let desc = schema["properties"]["max_bytes"]["description"]
         .as_str()
@@ -598,7 +598,7 @@ impl AsyncHtmlExtractor for RemoteHtml {
 fn remote_fetch(fail_detection: bool, fail_extraction: bool) -> WebFetchTool {
     WebFetchTool::new_async(
         test_security(),
-        vec![],
+        vec!["*".into()],
         None,
         None,
         DEFAULT_LIMITS,
@@ -683,7 +683,7 @@ impl AsyncHtmlExtractor for PendingHtml {
 async fn pending_remote_detection_and_extraction_are_bounded() {
     let tool = WebFetchTool::new_async(
         test_security(),
-        vec![],
+        vec!["*".into()],
         None,
         Some(2),
         DEFAULT_LIMITS,
@@ -757,7 +757,7 @@ fn remote_provider_timeout_uses_the_same_zero_and_none_defaults_as_http() {
     for configured in [Some(0), None, Some(7)] {
         let tool = WebFetchTool::new_async(
             test_security(),
-            vec![],
+            vec!["*".into()],
             None,
             configured,
             DEFAULT_LIMITS,
@@ -811,7 +811,7 @@ async fn the_fetch_connects_to_the_pinned_address() {
         host: "pinned.invalid".to_string(),
         addrs: vec![format!("127.0.0.1:{port}").parse().unwrap()],
     };
-    let result = fetch(test_security(), vec![], None, None)
+    let result = fetch(test_security(), vec!["*".into()], None, None)
         .fetch_validated(&target, 1_000_000, false)
         .await
         .unwrap();
@@ -823,7 +823,7 @@ async fn an_endless_body_stops_at_the_markup_ceiling() {
     let url = crate::net::network::test_support::serve_endless("text/plain").await;
     let result = tokio::time::timeout(
         Duration::from_secs(10),
-        fetch(test_security(), vec![], None, None).fetch_validated(
+        fetch(test_security(), vec!["*".into()], None, None).fetch_validated(
             &pinned_to_local(&url),
             1_000,
             false,

@@ -79,6 +79,10 @@ impl NetGate for Authorizing {
     }
 }
 
+fn any_host() -> Vec<String> {
+    vec!["*".to_string()]
+}
+
 fn public() -> SocketAddr {
     "93.184.216.34:443".parse().unwrap()
 }
@@ -88,13 +92,27 @@ async fn a_gate_that_takes_no_part_leaves_the_tools_own_check_in_force() {
     // The trait default is `None`, so the shared DNS check runs; an IP literal
     // needs no lookup and is returned as the single pinned address.
     let gate = Authorizing::new(None);
-    let target = validate_destination(&gate, "http://93.184.216.34/x", &[], "GET", &[], None)
-        .await
-        .unwrap();
+    let target = validate_destination(
+        &gate,
+        "http://93.184.216.34/x",
+        &any_host(),
+        "GET",
+        &[],
+        None,
+    )
+    .await
+    .unwrap();
     assert_eq!(target.addrs, vec!["93.184.216.34:80".parse().unwrap()]);
-    let blocked = validate_destination(&gate, "http://169.254.169.254/", &[], "GET", &[], None)
-        .await
-        .unwrap_err();
+    let blocked = validate_destination(
+        &gate,
+        "http://169.254.169.254/",
+        &any_host(),
+        "GET",
+        &[],
+        None,
+    )
+    .await
+    .unwrap_err();
     assert!(blocked.to_string().contains("Blocked"), "{blocked}");
 }
 
@@ -105,7 +123,7 @@ async fn an_authorizing_gate_supplies_the_addresses_and_sees_the_request() {
     let target = validate_destination(
         &gate,
         "https://example.test/path?q=1",
-        &[],
+        &any_host(),
         "POST",
         &headers,
         Some("payload"),
@@ -132,9 +150,16 @@ async fn an_authorizing_gate_supplies_the_addresses_and_sees_the_request() {
 #[tokio::test]
 async fn the_gates_refusal_reason_reaches_the_caller() {
     let gate = Authorizing::new(Some(Err("egress denied: Privacy".to_string())));
-    let error = validate_destination(&gate, "https://example.test/", &[], "GET", &[], None)
-        .await
-        .unwrap_err();
+    let error = validate_destination(
+        &gate,
+        "https://example.test/",
+        &any_host(),
+        "GET",
+        &[],
+        None,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(error.to_string(), "egress denied: Privacy");
 }
 
@@ -147,7 +172,7 @@ async fn lexical_checks_run_before_the_gate_is_asked() {
         "http://localhost/",
     ] {
         assert!(
-            validate_destination(&gate, url, &[], "GET", &[], None)
+            validate_destination(&gate, url, &any_host(), "GET", &[], None)
                 .await
                 .is_err(),
             "{url}"
@@ -175,9 +200,16 @@ async fn a_gate_cannot_widen_the_tool_to_private_or_empty_answers() {
     ] {
         let gate = Authorizing::new(Some(Ok(bad)));
         assert!(
-            validate_destination(&gate, "https://example.test/", &[], "GET", &[], None)
-                .await
-                .is_err()
+            validate_destination(
+                &gate,
+                "https://example.test/",
+                &any_host(),
+                "GET",
+                &[],
+                None
+            )
+            .await
+            .is_err()
         );
     }
 }
