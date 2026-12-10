@@ -773,6 +773,8 @@ async fn dns_check_rejects_trailing_dot_host_before_resolving() -> anyhow::Resul
 fn validate_rejects_non_ascii_host() -> anyhow::Result<()> {
     let err = validate_url("https://bücher.example/", &any_host()).rejection()?;
     assert!(err.contains("must be ASCII"), "{err}");
+    let err = validate_url("https://\u{212A}.example/", &any_host()).rejection()?;
+    assert!(err.contains("must be ASCII"), "{err}");
     assert!(validate_url("https://xn--bcher-kva.example/", &any_host()).is_ok());
     Ok(())
 }

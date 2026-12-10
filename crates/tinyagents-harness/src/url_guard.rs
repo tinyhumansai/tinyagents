@@ -325,12 +325,11 @@ pub fn extract_host(url: &str) -> anyhow::Result<String> {
         anyhow::bail!("URL userinfo is not allowed");
     }
 
-    let host = authority
-        .split(':')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_lowercase();
+    let host = authority.split(':').next().unwrap_or_default().trim();
+
+    if !host.is_ascii() {
+        anyhow::bail!("URL host must be ASCII");
+    }
 
     if host.is_empty() {
         anyhow::bail!("URL must include a valid host");
@@ -340,11 +339,7 @@ pub fn extract_host(url: &str) -> anyhow::Result<String> {
         anyhow::bail!("URL host cannot end with a dot");
     }
 
-    if !host.is_ascii() {
-        anyhow::bail!("URL host must be ASCII");
-    }
-
-    Ok(host)
+    Ok(host.to_ascii_lowercase())
 }
 
 /// Extract the explicit or scheme-default port of an `http(s)` URL.
