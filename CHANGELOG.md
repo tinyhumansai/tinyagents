@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased: URL guard refuses hosts a client would spell differently
+
+**Breaking (behaviour).** In `tinyagents_harness::url_guard`:
+
+- An empty `allowed_domains` list now refuses every host. Pass `["*"]` to
+  allow all public hosts; local and private hosts stay refused either way.
+- A list whose entries are all invalid normalises to an empty list and so
+  also refuses every host.
+- URLs whose host ends in a dot (`example.com.`) or contains non-ASCII
+  characters are refused. Use the `xn--` form for internationalised hosts.
+
 ## Unreleased: git tools check submodule config
 
 - `git_operations`, `read_workspace_state` and `read_diff` refuse to run when a

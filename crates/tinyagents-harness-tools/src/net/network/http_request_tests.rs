@@ -411,7 +411,7 @@ async fn a_402_is_retried_once_with_the_hooks_headers_and_settled() {
         settled: Arc::clone(&settled),
         fail: false,
     });
-    let tool = test_tool(vec![]);
+    let tool = test_tool(vec!["*"]);
     let url = format!("http://{addr}/paid");
     let target = pinned_to_local(&url);
     let first = tool
@@ -468,7 +468,7 @@ async fn a_hook_failure_is_returned_as_the_error_without_a_retry() {
         settled: Arc::default(),
         fail: true,
     });
-    let tool = test_tool(vec![]);
+    let tool = test_tool(vec!["*"]);
     let url = format!("http://{addr}/paid");
     let target = pinned_to_local(&url);
     let first = tool
@@ -487,7 +487,7 @@ async fn a_hook_failure_is_returned_as_the_error_without_a_retry() {
 async fn a_body_is_sent_and_a_success_response_is_formatted_with_redacted_cookies() {
     let ok = "HTTP/1.1 200 OK\r\nSet-Cookie: session=abc\r\nWWW-Authenticate: Bearer secret-challenge\r\nX-Api-Key: api-secret\r\nX-Service-Token: service-secret\r\nX-Other: 1\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello";
     let (addr, seen) = serve(vec![ok.to_string()]).await;
-    let tool = test_tool(vec![]);
+    let tool = test_tool(vec!["*"]);
     let response = tool
         .execute_request(
             &pinned_to_local(&format!("http://{addr}/post")),
@@ -532,7 +532,7 @@ async fn a_non_success_response_is_reported_as_an_error() {
         body
     )])
     .await;
-    let tool = test_tool(vec![]);
+    let tool = test_tool(vec!["*"]);
     let response = tool
         .execute_request(
             &pinned_to_local(&format!("http://{addr}/")),
@@ -563,7 +563,7 @@ async fn an_unreadable_body_is_reported_inline() {
         "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nshort".to_string(),
     ])
     .await;
-    let tool = test_tool(vec![]);
+    let tool = test_tool(vec!["*"]);
     let response = tool
         .execute_request(
             &pinned_to_local(&format!("http://{addr}/")),
@@ -579,7 +579,7 @@ async fn an_unreadable_body_is_reported_inline() {
 
 #[tokio::test]
 async fn a_missing_url_is_an_error() {
-    let tool = test_tool(vec![]);
+    let tool = test_tool(vec!["*"]);
     let err = tool.execute(json!({})).await.unwrap_err();
     assert!(err.to_string().contains("Missing 'url'"));
 }
@@ -590,7 +590,7 @@ fn a_payment_hook_can_be_installed_and_attempts_debug_without_headers() {
         settled: Arc::default(),
         fail: false,
     });
-    let tool = test_tool(vec![]).with_payment_hook(hook);
+    let tool = test_tool(vec!["*"]).with_payment_hook(hook);
     assert!(tool.payment.is_some());
     let attempt = PaymentAttempt {
         headers: vec![("PAYMENT-SIGNATURE".into(), "secret".into())],
@@ -618,7 +618,7 @@ async fn an_outgoing_request_carries_a_user_agent() -> anyhow::Result<()> {
         "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_string(),
     ])
     .await;
-    let tool = test_tool(vec![]);
+    let tool = test_tool(vec!["*"]);
     let _ = tool
         .execute_request(
             &pinned_to_local(&format!("http://{addr}/")),
@@ -651,7 +651,7 @@ async fn an_outgoing_request_carries_a_user_agent() -> anyhow::Result<()> {
 async fn the_request_connects_to_the_pinned_address_and_keeps_the_host_name() {
     let ok = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
     let (addr, seen) = serve(vec![ok.to_string()]).await;
-    let tool = test_tool(vec![]);
+    let tool = test_tool(vec!["*"]);
     let target = tinyagents_harness::url_guard::ValidatedUrl {
         url: format!("http://pinned.invalid:{}/x", addr.port()),
         host: "pinned.invalid".to_string(),

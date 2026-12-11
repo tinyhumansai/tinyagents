@@ -3,17 +3,17 @@
 //! Used by `http_request`, `curl`, and any future tool that takes a
 //! user-supplied URL. Two allowlist modes:
 //!
-//! - **Open allowlist** (`allowed_domains` is empty): any public non-private
+//! - **Open allowlist** (`allowed_domains` contains `"*"`): any public non-private
 //!   host is permitted. All SSRF guards still apply (loopback / RFC1918 /
 //!   link-local / multicast / documentation / shared-address /
 //!   IPv4-mapped and transition IPv6, `localhost` / `*.localhost` / `*.local`).
-//! - **Strict allowlist** (`allowed_domains` is non-empty): only the listed
-//!   domains and their subdomains are permitted.
+//! - **Strict allowlist** (any other list): only the listed domains and their
+//!   subdomains are permitted. An empty list permits no host.
 //!
 //! Both modes enforce: http(s) only, no whitespace, no userinfo, no IPv6 hosts,
-//! no backslash anywhere, and no percent-encoding in the host — the last two
-//! because a WHATWG parser would read them as a different host than the one
-//! checked here.
+//! no backslash anywhere, no percent-encoding in the host, no trailing dot on
+//! the host, and an ASCII-only host — the last four because an HTTP client
+//! would read or spell them as a different host than the one checked here.
 //!
 //! **Alternate IP notations** (octal, hex, decimal): Rust's `IpAddr::parse`
 //! rejects them so they are treated as plain hostnames. In strict-allowlist
@@ -43,8 +43,9 @@ use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 /// # Errors
 ///
 /// Fails when the URL is empty, contains whitespace or a backslash, is not
-/// `http(s)`, has percent-encoding in its host, names a local/private host,
-/// or (in strict mode) is outside the allowlist.
+/// `http(s)`, has a host [`extract_host`] refuses, names a local/private
+/// host, or names a host no allowlist entry matches (an empty allowlist
+/// matches none).
 pub fn validate_url(raw_url: &str, allowed_domains: &[String]) -> anyhow::Result<String> {
     let url = raw_url.trim();
 
@@ -65,26 +66,12 @@ pub fn validate_url(raw_url: &str, allowed_domains: &[String]) -> anyhow::Result
     let host = extract_host(url)?;
 
     if is_private_or_local_host(&host) {
-        tracing::debug!(
-            "[url_guard] ssrf block: host={host} mode={}",
-            if allowed_domains.is_empty() {
-                "open"
-            } else {
-                "strict"
-            }
-        );
+        tracing::debug!("[url_guard] ssrf block: host={host}");
         anyhow::bail!("Blocked local/private host: {host}");
     }
 
-    // Empty allowed_domains = open mode: any public non-private host is
-    // permitted (same as ["*"]). This ensures the http_request tool works
-    // out of the box regardless of whether the user configured an explicit
-    // domain list, and keeps web-fetch consistent across routing paths.
-    // A non-empty list = strict mode: only listed domains pass. (#2700)
-    if !allowed_domains.is_empty() && !host_matches_allowlist(&host, allowed_domains) {
-        tracing::debug!(
-            "[url_guard] strict-allowlist rejection: host={host} allowed={allowed_domains:?}"
-        );
+    if !host_matches_allowlist(&host, allowed_domains) {
+        tracing::debug!("[url_guard] allowlist rejection: host={host} allowed={allowed_domains:?}");
         anyhow::bail!(
             "I'm not allowed to open '{host}' — it isn't in your allowed websites. \
              Add it (or turn on \"Allow all sites\") under \
@@ -92,14 +79,7 @@ pub fn validate_url(raw_url: &str, allowed_domains: &[String]) -> anyhow::Result
         );
     }
 
-    tracing::debug!(
-        "[url_guard] validate_url ok: host={host} mode={}",
-        if allowed_domains.is_empty() {
-            "open"
-        } else {
-            "strict"
-        }
-    );
+    tracing::debug!("[url_guard] validate_url ok: host={host}");
 
     Ok(url.to_string())
 }
@@ -237,7 +217,7 @@ async fn resolve_host_ips(host: String, port: u16) -> anyhow::Result<Vec<IpAddr>
 
 #[must_use]
 /// Normalise an allowlist: strip scheme/path, lowercase, drop invalid entries and
-/// duplicates. An empty result means open mode.
+/// duplicates. An empty result allows no host.
 pub fn normalize_allowed_domains(domains: Vec<String>) -> Vec<String> {
     if domains.is_empty() {
         return Vec::new();
@@ -249,15 +229,9 @@ pub fn normalize_allowed_domains(domains: Vec<String>) -> Vec<String> {
     normalized.sort_unstable();
     normalized.dedup();
     if normalized.is_empty() {
-        // All entries were malformed (whitespace-only, scheme-only, etc.) and
-        // filtered out. Returning empty would silently enter open mode; instead
-        // return a sentinel that keeps the tool in strict mode and rejects every
-        // URL — fail-closed on misconfiguration. (#2738)
         tracing::warn!(
-            "[url_guard] all configured allowed_domains entries are invalid — \
-             treating as misconfigured allowlist (fail-closed)"
+            "[url_guard] all configured allowed_domains entries are invalid — no host is allowed"
         );
-        return vec!["<misconfigured-allowlist>".to_string()];
     }
     normalized
 }
@@ -340,7 +314,8 @@ fn split_authority(url: &str) -> anyhow::Result<(bool, &str)> {
 /// # Errors
 ///
 /// Fails on a missing/empty host, userinfo, an IPv6 literal, a backslash
-/// anywhere in the URL, or percent-encoding in the authority.
+/// anywhere in the URL, percent-encoding in the authority, a host ending in a
+/// dot, or a non-ASCII host.
 pub fn extract_host(url: &str) -> anyhow::Result<String> {
     let (_, authority) = split_authority(url)?;
 
@@ -352,19 +327,21 @@ pub fn extract_host(url: &str) -> anyhow::Result<String> {
         anyhow::bail!("URL userinfo is not allowed");
     }
 
-    let host = authority
-        .split(':')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .trim_end_matches('.')
-        .to_lowercase();
+    let host = authority.split(':').next().unwrap_or_default().trim();
+
+    if !host.is_ascii() {
+        anyhow::bail!("URL host must be ASCII");
+    }
 
     if host.is_empty() {
         anyhow::bail!("URL must include a valid host");
     }
 
-    Ok(host)
+    if host.ends_with('.') {
+        anyhow::bail!("URL host cannot end with a dot");
+    }
+
+    Ok(host.to_ascii_lowercase())
 }
 
 /// Extract the explicit or scheme-default port of an `http(s)` URL.
