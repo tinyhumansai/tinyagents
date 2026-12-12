@@ -87,3 +87,18 @@ async fn grep_reads_no_file_when_the_gate_batch_answer_has_the_wrong_length() {
     assert!(!r.is_error, "{}", r.output());
     assert_eq!(r.output().trim(), "0 match(es); scanned 0 file(s)");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn grep_reads_a_unix_file_whose_name_holds_backslashes() {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("safe\\..\\notes.txt"), "needle").unwrap();
+    let tool = GrepTool::new(TestGate::supervised(dir.path().to_path_buf()));
+    let r = tool.execute(json!({"pattern": "needle"})).await.unwrap();
+    assert!(!r.is_error, "{}", r.output());
+    assert!(
+        r.output().starts_with("1 match(es); scanned 1 file(s)"),
+        "{}",
+        r.output()
+    );
+}

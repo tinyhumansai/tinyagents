@@ -212,7 +212,10 @@ fn scan_for_matches(
         }
         let path = entry.path().to_path_buf();
         let display = match path.strip_prefix(workspace) {
-            Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
+            // Only Windows separators become `/`; on Unix a backslash is part
+            // of the file name and the gate must see it as `file_read` does.
+            Ok(rel) if cfg!(windows) => rel.to_string_lossy().replace('\\', "/"),
+            Ok(rel) => rel.to_string_lossy().into_owned(),
             Err(_) => path.to_string_lossy().to_string(),
         };
         files.push((path, display));
