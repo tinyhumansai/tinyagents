@@ -1,5 +1,12 @@
 # Harness Module Specification
 
+The optional [Bedrock provider](../../../crates/tinyagents-harness/src/providers/bedrock/README.md)
+implements `ChatModel<State>`. It checks the process network policy and charges
+the physical request through the harness budget hook. The same stream
+accumulator folds text and indexed tool arguments into the final response.
+On Mantle, the model ID selects the Chat Completions and Responses path
+before the client signs or authenticates the request.
+
 Hosts that expose a conversation-level reasoning choice can keep it in a
 caller-owned `ThreadReasoningStore`, keyed by `ThreadId`. At the beginning of a
 turn, call `reasoning_for_turn` once and place the returned config in that

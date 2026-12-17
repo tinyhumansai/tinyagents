@@ -12,6 +12,7 @@
 //!
 //! # Cargo features
 //!
+//! - `bedrock` — Amazon Bedrock Runtime and Mantle, with API keys or AWS credential signing.
 //! - `sqlite` — retained as a no-op for compatibility; durable stores are the `Driver*` types over `tinystoragedrivers`.
 //! - `multimodal` — image/audio/binary content resolution (see the `multimodal`
 //!   module when the feature is enabled),
@@ -102,6 +103,8 @@ pub mod turn_stop;
 pub mod url_guard;
 pub mod workspace;
 
+#[cfg(feature = "bedrock")]
+pub use providers::bedrock::BedrockModel;
 #[cfg(feature = "media")]
 pub use tinyinference_image;
 /// Re-exported vendor crates. Downstream consumers should reach these

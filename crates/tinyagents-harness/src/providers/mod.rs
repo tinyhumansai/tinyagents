@@ -1,4 +1,7 @@
-//! Model adapters whose behavior depends on TinyAgents prompt dialects.
+//! Model adapters available directly from the TinyAgents harness.
+
+#[cfg(feature = "bedrock")]
+pub mod bedrock;
 
 #[cfg(feature = "claude-code")]
 pub mod claude_agent_sdk;

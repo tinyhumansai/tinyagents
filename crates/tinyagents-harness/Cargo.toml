@@ -11,6 +11,13 @@ description = "Provider-neutral model, tool, middleware, and agent-loop runtime.
 [dependencies]
 anyhow = { workspace = true }
 async-trait = { workspace = true }
+async-stream = { version = "0.3", optional = true }
+aws-config = { version = "1", optional = true }
+aws-credential-types = { version = "1", optional = true }
+aws-sigv4 = { version = "1", optional = true }
+aws-smithy-eventstream = { version = "0.60", optional = true }
+bytes = { version = "1", optional = true }
+percent-encoding = { version = "2", optional = true }
 # Keep this aligned with reqwest's transitive version. Claude Code request
 # rendering and multimodal data URIs both require it.
 base64 = "0.22"
@@ -60,6 +67,8 @@ workspace = true
 
 [features]
 default = ["claude-code", "langfuse"]
+# Native Runtime and Mantle adapters, including SigV4 and AWS event frames.
+bedrock = ["dep:async-stream", "dep:aws-config", "dep:aws-credential-types", "dep:aws-sigv4", "dep:aws-smithy-eventstream", "dep:bytes", "dep:percent-encoding", "dep:reqwest"]
 sqlite = []
 # `store::DriverStore` / `store::DriverAppendStore` over tinystoragedrivers
 # ports, so a host's chosen backend (SQLite, MongoDB, memory) holds harness
