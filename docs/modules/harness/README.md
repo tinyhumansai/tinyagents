@@ -8,6 +8,9 @@ On Mantle, the model ID selects the Chat Completions and Responses path
 before the client signs or authenticates the request.
 Bedrock replays system patches before dispatch. For an opaque vision profile
 ARN, call `with_image_input(true)` to preserve inline images during handoff.
+Both call paths validate [generation settings](../../../crates/tinyagents-harness/src/providers/bedrock/README.md#generation-settings)
+before signing. Unsupported output modes and conflicting provider options
+fail locally without consuming a physical attempt.
 
 Hosts that expose a conversation-level reasoning choice can keep it in a
 caller-owned `ThreadReasoningStore`, keyed by `ThreadId`. At the beginning of a

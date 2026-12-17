@@ -3,6 +3,7 @@
 mod convert;
 mod reply;
 mod request;
+mod settings;
 mod sign;
 mod types;
 
@@ -101,9 +102,7 @@ impl BedrockModel {
         }
         let ep = Endpoint::parse(&self.base)
             .ok_or_else(|| Error::Validation("Invalid Bedrock address".into()))?;
-        let wire = ep
-            .prepare(convert::payload(input, &self.model, stream)?)
-            .map_err(Error::Validation)?;
+        let wire = ep.request(input, &self.model, stream)?;
         let body = wire.body.to_string();
         let headers = ep
             .headers(wire.api, &wire.url, Some(&body), self.key.as_deref())

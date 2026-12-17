@@ -96,9 +96,6 @@ pub(super) fn payload(input: &ModelRequest, default: &str, stream: bool) -> Resu
     if let Some(n) = input.max_tokens {
         out["max_tokens"] = json!(n);
     }
-    if let Some(t) = input.temperature {
-        out["temperature"] = json!(t);
-    }
     Ok(out)
 }
 

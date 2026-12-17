@@ -105,7 +105,10 @@ impl<'a> Endpoint<'a> {
                 // History is supplied by the application, not retained server-side.
                 body["store"] = json!(false);
                 if let Some(n) = budget {
-                    body["max_output_tokens"] = json!(n.max(16));
+                    if n < 16 {
+                        return Err("Bedrock Responses requires at least 16 output tokens.".into());
+                    }
+                    body["max_output_tokens"] = json!(n);
                 }
                 (openai_url("responses"), body)
             }
@@ -138,9 +141,6 @@ impl<'a> Endpoint<'a> {
                     }
                     if let Some(n) = budget {
                         body["inferenceConfig"]["maxTokens"] = json!(n);
-                    }
-                    if let Some(temp) = chat.get("temperature") {
-                        body["inferenceConfig"]["temperature"] = temp.clone();
                     }
                 }
                 let action = match (native, stream) {

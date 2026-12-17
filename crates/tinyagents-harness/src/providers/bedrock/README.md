@@ -57,6 +57,32 @@ An opaque application inference profile defaults to text input. If it points
 to a vision model, use `BedrockModel::runtime(region, profile)?.with_image_input(true)`
 so the harness retains image blocks during handoff.
 
+## Generation settings
+
+The adapter checks the effective model, including a per-call override, before
+signing a regular or streamed request. It preserves explicit temperatures
+(including zero), `top_p` and stop sequences in the selected protocol.
+Responses rejects stop sequences and output caps below 16. The adapter never
+increases a caller's token limit. Only Chat accepts a seed.
+
+For JSON object mode use GPT-OSS Chat, GPT-OSS Responses on Mantle, or GPT-5.4
+Responses. Named JSON schemas use the same routes, GPT-OSS Converse, or
+Claude 4.5–4.7 through Messages, Invoke or Converse. The adapter rejects
+other format and model combinations, including opaque identifiers. A direct
+`Auto` request uses the schema path. The harness can choose a tool fallback
+before calling the model.
+
+`provider_options` accepts an object of wire fields. A duplicate of a typed
+setting is an error. Unknown keys and overrides of request routing, history,
+streaming and token limits are rejected.
+
+| API | Accepted options |
+| --- | --- |
+| Chat | `temperature`, `top_p`, `stop`, `seed`, `reasoning_effort` |
+| Responses | `temperature`, `top_p`, `reasoning` |
+| Messages and Claude Invoke | `temperature`, `top_p`, `top_k`, `stop_sequences`, `thinking` |
+| Converse and Nova Invoke | Use typed settings only |
+
 ## Request lifecycle
 
 - `convert.rs` replays named system sections, including replacements and
