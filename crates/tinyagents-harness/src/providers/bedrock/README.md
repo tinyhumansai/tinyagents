@@ -69,12 +69,13 @@ Responses uses `store=false` and the caller supplies conversation history.
 ## Verification
 
 Run `cargo test -p tinyagents-harness --features bedrock --lib providers::bedrock`
-offline. A separate ignored test makes one billable request.
+offline. The integration suite requires both `TINYAGENTS_LIVE=1` and
+`--ignored` for the following billable request.
 
 ```sh
-AWS_REGION=us-east-1 BEDROCK_TEST_SURFACE=runtime-converse \
+TINYAGENTS_LIVE=1 AWS_REGION=us-east-1 BEDROCK_TEST_SURFACE=runtime-converse \
   BEDROCK_TEST_MODEL=us.amazon.nova-lite-v1:0 BEDROCK_TEST_STREAM=1 \
-  cargo test -p tinyagents-harness --features bedrock --lib live_bedrock -- --ignored
+  cargo test -p tinyagents-integration-tests --features bedrock --test live_bedrock -- --ignored
 ```
 
 Set `BEDROCK_TEST_STREAM=0` for a regular reply. For synthetic tool or

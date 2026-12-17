@@ -1,8 +1,6 @@
 use super::*;
 use serde_json::json;
-use tinyinference_llm::message::{ImageRef, UserMessage};
-use tinyinference_llm::model::collect_model_stream;
-use tinyinference_llm::{ContentBlock, Message, ToolSchema};
+use tinyinference_llm::{Message, ToolSchema};
 
 const RUNTIME: &str = "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1";
 const MANTLE: &str = "https://bedrock-mantle.us-east-1.api.aws/v1";
@@ -163,52 +161,4 @@ fn streamed_tool_arguments_keep_their_id_and_usage() {
     assert_eq!(complete.tool_calls()[0].arguments["city"], "Paris");
     assert_eq!(complete.tool_calls()[0].id, "abc");
     assert_eq!(complete.usage.unwrap().total_tokens, 7);
-}
-
-#[tokio::test]
-#[ignore = "one billable request to the selected AWS service"]
-async fn live_bedrock() -> Result<()> {
-    let surface = std::env::var("BEDROCK_TEST_SURFACE").unwrap();
-    let (service, api) = surface.split_once('-').unwrap();
-    let name = format!("{api}/{}", std::env::var("BEDROCK_TEST_MODEL").unwrap());
-    let region = std::env::var("AWS_REGION").unwrap();
-    let client = match service {
-        "runtime" => BedrockModel::runtime(&region, &name)?,
-        "mantle" => BedrockModel::mantle(&region, &name)?,
-        _ => panic!("Select runtime or mantle"),
-    };
-    let mode = std::env::var("BEDROCK_TEST_MODE").unwrap_or_default();
-    let mut input = ModelRequest {
-        max_tokens: Some(if mode == "tool" { 512 } else { 128 }),
-        ..Default::default()
-    };
-    input.messages.push(match mode.as_str(){
-        "tool"=>{
-            input.tools.push(ToolSchema::new("locate","Locate a city",json!({"type":"object","properties":{"city":{"type":"string"}},"required":["city"]})));
-            Message::user("Use locate now with city Paris.")
-        },
-        "image"=>Message::User(UserMessage{content:vec![
-            ContentBlock::Text("In one word, what color is this?".to_string()),
-            ContentBlock::Image(ImageRef{url:"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAIAAADYYG7QAAAAQUlEQVR4nO3OQQ0AMBAEofNvupWx8yBBAHf3YvYDISEhoZj9QEhISChmPxASEhKK2Q+EhISEYvYDISEhoZj9oB368AX3eWaj93YAAAAASUVORK5CYII=".into(),mime_type:Some("image/png".into())})
-        ]}),
-        _=>Message::user("Reply only OK."),
-    });
-    let output = if std::env::var("BEDROCK_TEST_STREAM").as_deref() == Ok("1") {
-        collect_model_stream(client.stream(&(), input).await?).await?
-    } else {
-        client.invoke(&(), input).await?
-    };
-    match mode.as_str() {
-        "tool" => assert!(
-            output
-                .tool_calls()
-                .iter()
-                .any(|c| c.name == "locate" && c.arguments["city"] == "Paris")
-        ),
-        "image" => assert!(output.text().to_lowercase().contains("blue")),
-        _ => assert!(
-            output.text().to_uppercase().contains("OK") && !output.text().contains("<reasoning>")
-        ),
-    }
-    Ok(())
 }

@@ -125,7 +125,8 @@ Anthropic, Ollama, DeepSeek, Groq, xAI, OpenRouter, Together, and Mistral)
 are available through the harness. The optional
 [Bedrock adapter](../../crates/tinyagents-harness/src/providers/bedrock/README.md)
 lives under `crates/tinyagents-harness/src/providers/`. Enable the harness
-`bedrock` feature for the AWS signer and binary event decoder. Tracing calls
+`bedrock` feature for the AWS signer and binary event decoder. The integration
+package forwards that feature for its opt-in `live_bedrock` test. Tracing calls
 and the direct `tracing` dependency are disabled unless a package's `tracing`
 feature is enabled.
 
