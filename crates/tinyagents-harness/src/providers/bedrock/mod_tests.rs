@@ -6,6 +6,78 @@ const RUNTIME: &str = "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1
 const MANTLE: &str = "https://bedrock-mantle.us-east-1.api.aws/v1";
 
 #[test]
+fn opaque_profiles_can_opt_into_image_input() {
+    let model = BedrockModel::runtime(
+        "us-east-1",
+        "converse/arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123",
+    )
+    .unwrap();
+    for (model, expected) in [(model.clone(), false), (model.with_image_input(true), true)] {
+        let chat: &dyn ChatModel<()> = &model;
+        assert_eq!(chat.profile().unwrap().modalities.image_in, expected);
+        assert_eq!(
+            chat.supports_input(InputModality::Image, "image/png", InputSource::Base64),
+            expected
+        );
+    }
+}
+
+#[test]
+fn replay_sections_and_json_without_host_records_or_reasoning() {
+    use tinyinference_llm::ContentBlock;
+    use tinyinference_llm::message::{CustomMessage, SystemMessage};
+
+    let mut answer = Message::assistant("result ");
+    let Message::Assistant(a) = &mut answer else {
+        unreachable!()
+    };
+    a.content.push(ContentBlock::thinking("hidden"));
+    a.content.push(ContentBlock::Json(json!({"ok":true})));
+    let input = ModelRequest {
+        messages: vec![
+            Message::System(SystemMessage {
+                content: vec![
+                    ContentBlock::Json(json!(42)),
+                    ContentBlock::thinking("secret"),
+                ],
+                sections: [
+                    ("a".into(), Some("obsolete".into())),
+                    ("b".into(), Some("removed".into())),
+                ]
+                .into(),
+                ..Default::default()
+            }),
+            Message::Custom(CustomMessage {
+                kind: "audit".into(),
+                payload: json!({}),
+                display: Some("local".into()),
+            }),
+            Message::user("go"),
+            Message::System(SystemMessage {
+                sections: [
+                    ("a".into(), Some("current".into())),
+                    ("b".into(), None),
+                    ("tool_changes".into(), Some("added".into())),
+                ]
+                .into(),
+                ..Default::default()
+            }),
+            answer,
+        ],
+        ..Default::default()
+    };
+    let payload = convert::payload(&input, "m", false).unwrap();
+    assert_eq!(
+        payload["messages"],
+        json!([
+            {"role":"system","content":"42\n\na\n\ncurrent\n\ntool_changes\n\nadded"},
+            {"role":"user","content":"go"},
+            {"role":"assistant","content":"result {\"ok\":true}"}
+        ])
+    );
+}
+
+#[test]
 fn mantle_hosted_gpt_uses_its_model_path() {
     let ep = Endpoint::parse(MANTLE).unwrap();
     for (model, path) in [

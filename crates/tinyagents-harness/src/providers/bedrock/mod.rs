@@ -83,6 +83,12 @@ impl BedrockModel {
         self
     }
 
+    /// Override image support when an inference profile hides the underlying model ID.
+    pub fn with_image_input(mut self, enabled: bool) -> Self {
+        self.profile.modalities.image_in = enabled;
+        self
+    }
+
     async fn send(
         &self,
         input: &ModelRequest,
@@ -157,13 +163,15 @@ impl<State: Send + Sync> ChatModel<State> for BedrockModel {
         mime_type: &str,
         source: InputSource,
     ) -> bool {
-        matches!(
-            (modality, source),
-            (InputModality::Image, InputSource::Base64)
-        ) && matches!(
-            mime_type,
-            "image/png" | "image/jpeg" | "image/webp" | "image/gif"
-        )
+        self.profile.modalities.image_in
+            && matches!(
+                (modality, source),
+                (InputModality::Image, InputSource::Base64)
+            )
+            && matches!(
+                mime_type,
+                "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+            )
     }
 
     fn tracks_physical_attempts(&self) -> bool {

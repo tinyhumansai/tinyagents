@@ -2,6 +2,7 @@
 //! separate from text. Never replay those into an AWS system message.
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use tinyinference_llm::message::{SystemMessage, replay_system_state};
 use tinyinference_llm::model::ToolChoice;
 use tinyinference_llm::{
     ContentBlock, Error, Message, MessageDelta, ModelRequest, ModelResponse, ModelStreamItem,
@@ -33,17 +34,37 @@ fn content(parts: &[ContentBlock]) -> Result<Value> {
     Ok(Value::Array(out))
 }
 
+fn visible_text(parts: &[ContentBlock]) -> String {
+    let mut text = String::new();
+    for part in parts {
+        match part {
+            ContentBlock::Text(s) => text.push_str(s),
+            ContentBlock::Json(value) => text.push_str(&value.to_string()),
+            _ => {}
+        }
+    }
+    text
+}
+
 pub(super) fn payload(input: &ModelRequest, default: &str, stream: bool) -> Result<Value> {
     let mut messages = Vec::new();
+    let mut systems = Vec::new();
     for message in &input.messages {
         let item = match message {
-            Message::System(_) => json!({"role":"system","content":message.text()}),
+            Message::System(m) => {
+                // Replay only the prompt. The caller already selected the active tools.
+                systems.push(Message::System(SystemMessage {
+                    sections: m.sections.clone(),
+                    ..SystemMessage::text(visible_text(&m.content))
+                }));
+                continue;
+            }
             Message::User(m) => json!({"role":"user","content":content(&m.content)?}),
             Message::Tool(t) => {
                 json!({"role":"tool","tool_call_id":t.tool_call_id,"content":content(&t.content)?})
             }
             Message::Assistant(a) => {
-                let mut turn = json!({"role":"assistant","content":message.text()});
+                let mut turn = json!({"role":"assistant","content":visible_text(&a.content)});
                 if !a.tool_calls.is_empty() {
                     turn["tool_calls"]=Value::Array(a.tool_calls.iter().map(|tc|json!({
                         "type":"function","id":tc.id,"function":{"name":tc.name,"arguments":tc.arguments.to_string()}
@@ -54,6 +75,10 @@ pub(super) fn payload(input: &ModelRequest, default: &str, stream: bool) -> Resu
             Message::Custom(_) => continue,
         };
         messages.push(item);
+    }
+    let (system, _) = replay_system_state(&systems);
+    if !system.is_empty() {
+        messages.insert(0, json!({"role":"system","content":system}));
     }
     let mut out = json!({"model":input.model.as_deref().unwrap_or(default),"messages":messages,"stream":stream});
     if !input.tools.is_empty() && input.tool_choice != ToolChoice::None {

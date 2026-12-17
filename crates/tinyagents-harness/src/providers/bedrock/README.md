@@ -53,11 +53,15 @@ Invoke uses Claude or Nova chat payloads. Choose Converse for other
 supported Runtime model families. The model itself must support any tools
 and image input you use. Supply images as inline base64 data URIs.
 Responses uses `store=false` and the caller supplies conversation history.
+An opaque application inference profile defaults to text input. If it points
+to a vision model, use `BedrockModel::runtime(region, profile)?.with_image_input(true)`
+so the harness retains image blocks during handoff.
 
 ## Request lifecycle
 
-- `convert.rs` maps the public message and tool types. Host-only records
-  stay local. Remote images and unsupported media are rejected before sending.
+- `convert.rs` replays named system sections, including replacements and
+  removals, into one prompt. JSON blocks become text. Host records and
+  reasoning stay local. User and tool images must be inline.
 - `request.rs` selects a regional endpoint and translates the request.
   `sign.rs` signs the final body or supplies the API key. Neither key
   nor AWS credentials are serialized into a model request.

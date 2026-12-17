@@ -6,6 +6,8 @@ the physical request through the harness budget hook. The same stream
 accumulator folds text and indexed tool arguments into the final response.
 On Mantle, the model ID selects the Chat Completions and Responses path
 before the client signs or authenticates the request.
+Bedrock replays system patches before dispatch. For an opaque vision profile
+ARN, call `with_image_input(true)` to preserve inline images during handoff.
 
 Hosts that expose a conversation-level reasoning choice can keep it in a
 caller-owned `ThreadReasoningStore`, keyed by `ThreadId`. At the beginning of a
