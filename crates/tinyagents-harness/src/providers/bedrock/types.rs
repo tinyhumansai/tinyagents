@@ -44,15 +44,21 @@ pub(super) struct Answer {
     pub(super) prefix: Option<String>,
 }
 
+pub(super) struct ToolBlock {
+    pub(super) slot: usize,
+    pub(super) has_arguments: bool,
+}
+
 pub(super) struct Stream {
     pub(super) api: Api,
     pub(super) model: String,
     pub(super) pending: BytesMut,
     pub(super) frames: MessageFrameDecoder,
     pub(super) answer: Answer,
-    pub(super) tools: HashMap<u64, usize>,
+    pub(super) tools: HashMap<u64, ToolBlock>,
     pub(super) has_tools: bool,
     pub(super) counts: Value,
     pub(super) reason: Option<String>,
     pub(super) ended: bool,
+    pub(super) metadata_received: bool,
 }

@@ -1,28 +1,26 @@
 //! Present AWS event frames and SSE as the app's Chat Completions stream.
 //! Errors and truncated replies stop the turn before a tool can run.
-use super::types::{Answer, Api, Request, Stream};
+use super::types::{Answer, Api, Request, Stream, ToolBlock};
 use aws_smithy_eventstream::frame::{DecodedFrame, MessageFrameDecoder};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::BytesMut;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-fn finish(reason: &str, tools: bool) -> &'static str {
-    match reason {
+const MAX_SSE_LINE: usize = 1024 * 1024;
+
+fn finish(reason: &str, tools: bool) -> Result<&'static str, String> {
+    Ok(match reason {
+        "malformed_model_output" | "malformed_tool_use" => {
+            return Err(format!("Bedrock rejected the output: {reason}"));
+        }
         "max_tokens" | "max_output_tokens" | "length" | "model_context_window_exceeded" => "length",
         "content_filtered" | "content_filter" | "guardrail_intervened" | "refusal" => {
             "content_filter"
         }
         _ if tools => "tool_calls",
         _ => "stop",
-    }
-}
-
-fn usage(usage: &Value) -> Value {
-    let count = |keys: &[&str]| keys.iter().find_map(|k| usage[*k].as_u64()).unwrap_or(0);
-    let input = count(&["input_tokens", "inputTokens", "prompt_tokens"]);
-    let output = count(&["output_tokens", "outputTokens", "completion_tokens"]);
-    json!({"prompt_tokens":input,"completion_tokens":output,"total_tokens":input.saturating_add(output)})
+    })
 }
 
 fn tool(id: &Value, name: &Value, args: String) -> Value {
@@ -77,6 +75,13 @@ impl Answer {
         self.prefix = None;
         text
     }
+
+    fn end(&mut self) -> String {
+        self.prefix
+            .take()
+            .filter(|text| !text.trim_start().starts_with("<reasoning>"))
+            .unwrap_or_default()
+    }
 }
 
 pub(super) fn completion(req: &Request, raw: &[u8]) -> Result<Value, String> {
@@ -86,7 +91,9 @@ pub(super) fn completion(req: &Request, raw: &[u8]) -> Result<Value, String> {
     }
     if req.api == Api::Chat {
         if let Some(Value::String(content)) = v.pointer_mut("/choices/0/message/content") {
-            *content = Answer::new(&req.model).push(content);
+            let mut answer = Answer::new(&req.model);
+            *content = answer.push(content);
+            content.push_str(&answer.end());
         }
         return Ok(v);
     }
@@ -134,14 +141,14 @@ pub(super) fn completion(req: &Request, raw: &[u8]) -> Result<Value, String> {
             }
         }
     }
-    let reason = finish(stop, !calls.is_empty());
+    let reason = finish(stop, !calls.is_empty())?;
     let mut message = json!({"role":"assistant","content":text});
     if !calls.is_empty() {
         message["tool_calls"] = json!(calls);
     }
     Ok(json!({
         "id":v["id"].as_str().unwrap_or("bedrock"),"object":"chat.completion","model":req.model,"created":0,
-        "choices":[{"index":0,"message":message,"finish_reason":reason}],"usage":usage(&v["usage"])
+        "choices":[{"index":0,"message":message,"finish_reason":reason}],"usage":v["usage"]
     }))
 }
 
@@ -158,13 +165,14 @@ impl Stream {
             counts: json!({}),
             reason: None,
             ended: false,
+            metadata_received: false,
         }
     }
 
     pub fn feed(&mut self, bytes: &[u8]) -> Result<Vec<Value>, String> {
-        self.pending.extend_from_slice(bytes);
         let mut out = Vec::new();
         if matches!(self.api, Api::Invoke | Api::Converse) {
+            self.pending.extend_from_slice(bytes);
             while let DecodedFrame::Complete(frame) = self
                 .frames
                 .decode_frame(&mut self.pending)
@@ -209,8 +217,17 @@ impl Stream {
                 }
             }
         } else {
-            while let Some(pos) = self.pending.iter().position(|&b| b == b'\n') {
-                let line = self.pending.split_to(pos + 1);
+            for piece in bytes.split_inclusive(|&b| b == b'\n') {
+                let complete = piece.ends_with(b"\n");
+                let part = piece.strip_suffix(b"\n").unwrap_or(piece);
+                if part.len() > MAX_SSE_LINE - self.pending.len() {
+                    return Err("Bedrock SSE line exceeds 1 MiB.".into());
+                }
+                self.pending.extend_from_slice(part);
+                if !complete {
+                    continue;
+                }
+                let line = self.pending.split();
                 let line = std::str::from_utf8(&line)
                     .map_err(|e| e.to_string())?
                     .trim();
@@ -232,7 +249,7 @@ impl Stream {
         let mut chunk = json!({"id":"bedrock","object":"chat.completion.chunk","created":0,"model":self.model,
             "choices":[{"index":0,"delta":delta,"finish_reason":reason}]});
         if reason.is_some() && self.counts.as_object().is_some_and(|o| !o.is_empty()) {
-            chunk["usage"] = usage(&self.counts);
+            chunk["usage"] = self.counts.clone();
         }
         out.push(chunk);
     }
@@ -294,7 +311,13 @@ impl Stream {
         if let Some((call, field)) = begin {
             self.has_tools = true;
             let slot = self.tools.len();
-            self.tools.insert(index, slot);
+            self.tools.insert(
+                index,
+                ToolBlock {
+                    slot,
+                    has_arguments: false,
+                },
+            );
             let mut tc = tool(&call[field], &call["name"], String::new());
             tc["index"] = json!(slot);
             self.emit(json!({"tool_calls":[tc]}), None, out);
@@ -305,11 +328,24 @@ impl Stream {
             "content_block_delta" => delta["partial_json"].as_str(),
             _ => None,
         };
-        if let Some(piece) = args {
-            let slot = self
+        let closing = matches!(kind, "content_block_stop" | "contentBlockStop");
+        let args = if closing
+            && self
                 .tools
                 .get(&index)
+                .is_some_and(|block| !block.has_arguments)
+        {
+            Some("{}")
+        } else {
+            args
+        };
+        if let Some(piece) = args {
+            let block = self
+                .tools
+                .get_mut(&index)
                 .ok_or("Arguments arrived before a tool name.")?;
+            block.has_arguments |= !piece.is_empty();
+            let slot = block.slot;
             self.emit(
                 json!({"tool_calls":[{"index":slot,"function":{"arguments":piece}}]}),
                 None,
@@ -320,8 +356,14 @@ impl Stream {
             "message_delta" => self.reason = delta["stop_reason"].as_str().map(String::from),
             "message_stop" => self.ended = true,
             "messageStop" => {
-                self.reason = e["stopReason"].as_str().map(String::from);
+                let reason = e["stopReason"]
+                    .as_str()
+                    .ok_or("Missing Converse stop reason.")?;
+                self.reason = Some(reason.into());
                 self.ended = true;
+            }
+            "metadata" if self.api == Api::Converse => {
+                self.metadata_received = self.ended && e["usage"].is_object();
             }
             "response.completed" | "response.incomplete" => {
                 self.reason = Some(responses_stop(&e["response"])?.into());
@@ -332,13 +374,24 @@ impl Stream {
         Ok(())
     }
 
-    pub fn end(&self) -> Result<Vec<Value>, String> {
+    pub fn end(&mut self) -> Result<Vec<Value>, String> {
         if !self.ended {
             return Err("Bedrock reply ended before the final event.".into());
         }
-        let reason = finish(self.reason.as_deref().unwrap_or("stop"), self.has_tools);
+        let reason = finish(self.reason.as_deref().unwrap_or("stop"), self.has_tools)?;
+        if self.api == Api::Converse && !self.metadata_received {
+            return Err("ConverseStream ended before usage metadata.".into());
+        }
         let mut out = Vec::new();
+        let tail = self.answer.end();
+        if !tail.is_empty() {
+            self.emit(json!({"content":tail}), None, &mut out);
+        }
         self.emit(json!({}), Some(reason), &mut out);
         Ok(out)
     }
 }
+
+#[cfg(test)]
+#[path = "reply_tests.rs"]
+mod tests;

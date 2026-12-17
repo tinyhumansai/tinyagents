@@ -166,7 +166,10 @@ fn responses_tool_output_round_trip_and_truncated_stream() {
     ],"usage":{"input_tokens":4,"output_tokens":3}});
     let v = reply::completion(&wire, output.to_string().as_bytes()).unwrap();
     assert_eq!(v["choices"][0]["message"]["tool_calls"][0]["id"], "c1");
-    assert_eq!(v["usage"]["total_tokens"], 7);
+    assert_eq!(
+        convert::complete(&v).unwrap().usage.unwrap().total_tokens,
+        7
+    );
     let mut stream = Stream::new(&wire);
     let mut result = Vec::new();
     for byte in "data: {\"type\":\"response.output_text.delta\",\"delta\":\"你好\"}\n\n".bytes() {

@@ -100,10 +100,37 @@ pub(super) fn payload(input: &ModelRequest, default: &str, stream: bool) -> Resu
 }
 
 fn usage(data: &Value) -> Usage {
-    Usage::new(
-        data["prompt_tokens"].as_u64().unwrap_or_default(),
-        data["completion_tokens"].as_u64().unwrap_or_default(),
-    )
+    let count = |paths: &[&str]| {
+        paths
+            .iter()
+            .find_map(|path| data.pointer(path)?.as_u64())
+            .unwrap_or_default()
+    };
+    let input_tokens = count(&["/prompt_tokens", "/input_tokens", "/inputTokens"]);
+    let output_tokens = count(&["/completion_tokens", "/output_tokens", "/outputTokens"]);
+    Usage {
+        input_tokens,
+        output_tokens,
+        total_tokens: input_tokens.saturating_add(output_tokens),
+        cache_read_tokens: count(&[
+            "/prompt_tokens_details/cached_tokens",
+            "/input_tokens_details/cached_tokens",
+            "/cache_read_input_tokens",
+            "/cacheReadInputTokens",
+        ]),
+        cache_creation_tokens: count(&[
+            "/cache_creation_input_tokens",
+            "/cacheWriteInputTokens",
+            "/prompt_tokens_details/cache_write_tokens",
+        ]),
+        reasoning_tokens: count(&[
+            "/completion_tokens_details/reasoning_tokens",
+            "/output_tokens_details/reasoning_tokens",
+            "/reasoning_tokens",
+            "/reasoningTokens",
+        ]),
+        ..Default::default()
+    }
 }
 
 pub(super) fn complete(data: &Value) -> Result<ModelResponse> {

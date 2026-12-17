@@ -95,6 +95,8 @@ streaming and token limits are rejected.
   emits `MessageDelta`, `ToolCallDelta` and `UsageDelta` as data arrives.
   A complete reply finishes with `Completed`. A truncated stream returns
   `Failed` so a partial tool call cannot be mistaken for a complete one.
+  ConverseStream requires a stop event followed by usage metadata. Malformed
+  model output and tool use fail the turn. SSE lines are limited to 1 MiB.
 
 ## Verification
 

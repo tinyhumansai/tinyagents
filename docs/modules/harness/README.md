@@ -11,6 +11,8 @@ ARN, call `with_image_input(true)` to preserve inline images during handoff.
 Both call paths validate [generation settings](../../../crates/tinyagents-harness/src/providers/bedrock/README.md#generation-settings)
 before signing. Unsupported output modes and conflicting provider options
 fail locally without consuming a physical attempt.
+Regular replies and stream completions retain reported cache reads, cache
+writes and reasoning tokens as usage details without adding them to totals.
 
 Hosts that expose a conversation-level reasoning choice can keep it in a
 caller-owned `ThreadReasoningStore`, keyed by `ThreadId`. At the beginning of a
