@@ -39,7 +39,7 @@ impl Endpoint<'_> {
                 .map_err(
                     |_| "AWS credentials unavailable. Check AWS_PROFILE or set a Bedrock API key.",
                 )?;
-            let signature = self.sign(&credentials, url, body)?;
+            let signature = self.sign(&credentials, url, body, SystemTime::now())?;
             headers.extend(signature);
         }
         Ok(headers)
@@ -50,13 +50,14 @@ impl Endpoint<'_> {
         credentials: &aws_credential_types::Credentials,
         url: &str,
         body: Option<&str>,
+        time: SystemTime,
     ) -> Result<Vec<(String, String)>, String> {
         let identity = credentials.clone().into();
         let params = v4::SigningParams::builder()
             .identity(&identity)
             .name(self.service())
             .region(self.region)
-            .time(SystemTime::now())
+            .time(time)
             .settings(SigningSettings::default())
             .build()
             .map_err(|e| e.to_string())?;
