@@ -106,23 +106,36 @@ fn usage(data: &Value) -> Usage {
             .find_map(|path| data.pointer(path)?.as_u64())
             .unwrap_or_default()
     };
-    let input_tokens = count(&["/prompt_tokens", "/input_tokens", "/inputTokens"]);
+    let cache_read_tokens = count(&[
+        "/prompt_tokens_details/cached_tokens",
+        "/input_tokens_details/cached_tokens",
+        "/cache_read_input_tokens",
+        "/cacheReadInputTokens",
+    ]);
+    let cache_creation_tokens = count(&[
+        "/prompt_tokens_details/cache_write_tokens",
+        "/input_tokens_details/cache_write_tokens",
+        "/cache_creation_input_tokens",
+        "/cacheWriteInputTokens",
+    ]);
+    // Native Converse and Claude counts exclude cache reads and writes.
+    // Chat and Responses already include their nested cache details.
+    let mut input_tokens = count(&["/prompt_tokens", "/input_tokens", "/inputTokens"]);
+    if data.get("inputTokens").is_some()
+        || data.get("cache_read_input_tokens").is_some()
+        || data.get("cache_creation_input_tokens").is_some()
+    {
+        input_tokens = input_tokens
+            .saturating_add(cache_read_tokens)
+            .saturating_add(cache_creation_tokens);
+    }
     let output_tokens = count(&["/completion_tokens", "/output_tokens", "/outputTokens"]);
     Usage {
         input_tokens,
         output_tokens,
         total_tokens: input_tokens.saturating_add(output_tokens),
-        cache_read_tokens: count(&[
-            "/prompt_tokens_details/cached_tokens",
-            "/input_tokens_details/cached_tokens",
-            "/cache_read_input_tokens",
-            "/cacheReadInputTokens",
-        ]),
-        cache_creation_tokens: count(&[
-            "/cache_creation_input_tokens",
-            "/cacheWriteInputTokens",
-            "/prompt_tokens_details/cache_write_tokens",
-        ]),
+        cache_read_tokens,
+        cache_creation_tokens,
         reasoning_tokens: count(&[
             "/completion_tokens_details/reasoning_tokens",
             "/output_tokens_details/reasoning_tokens",

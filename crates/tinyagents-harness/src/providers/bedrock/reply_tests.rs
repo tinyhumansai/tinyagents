@@ -22,39 +22,40 @@ fn collect(events: Vec<Value>) -> ModelResponse {
 
 #[test]
 fn regular_and_streamed_usage_keep_cache_and_reasoning_details() {
-    for (model, mut reply, usage, created) in [
+    for (model, mut reply, usage, expected_input) in [
         (
             "chat/openai.gpt-oss-20b-1:0",
             json!({"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}),
-            json!({"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":60},"completion_tokens_details":{"reasoning_tokens":7}}),
-            0,
+            json!({"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":60,"cache_write_tokens":9},"completion_tokens_details":{"reasoning_tokens":7}}),
+            100,
         ),
         (
             "responses/us.openai.gpt-5.4",
             json!({"status":"completed","output":[]}),
-            json!({"input_tokens":100,"output_tokens":20,"input_tokens_details":{"cached_tokens":60},"output_tokens_details":{"reasoning_tokens":7}}),
-            0,
+            json!({"input_tokens":100,"output_tokens":20,"input_tokens_details":{"cached_tokens":60,"cache_write_tokens":9},"output_tokens_details":{"reasoning_tokens":7}}),
+            100,
         ),
         (
             "messages/us.anthropic.claude-haiku-4-5",
             json!({"stop_reason":"end_turn","content":[]}),
             json!({"input_tokens":100,"output_tokens":20,"cache_read_input_tokens":60,"cache_creation_input_tokens":9,"reasoning_tokens":7}),
-            9,
+            169,
         ),
         (
             "converse/us.amazon.nova-lite-v1:0",
             json!({"stopReason":"end_turn","output":{"message":{"content":[]}}}),
             json!({"inputTokens":100,"outputTokens":20,"cacheReadInputTokens":60,"cacheWriteInputTokens":9,"reasoningTokens":7}),
-            9,
+            169,
         ),
     ] {
         let req = request(model);
         reply["usage"] = usage.clone();
         let data = completion(&req, reply.to_string().as_bytes()).unwrap();
         let counts = convert::complete(&data).unwrap().usage.unwrap();
-        assert_eq!(counts.total_tokens, 120);
+        assert_eq!(counts.input_tokens, expected_input, "{model}");
+        assert_eq!(counts.total_tokens, expected_input + 20, "{model}");
         assert_eq!(counts.cache_read_tokens, 60);
-        assert_eq!(counts.cache_creation_tokens, created);
+        assert_eq!(counts.cache_creation_tokens, 9);
         assert_eq!(counts.reasoning_tokens, 7);
 
         let mut stream = Stream::new(&req);
@@ -108,6 +109,28 @@ fn regular_and_streamed_usage_keep_cache_and_reasoning_details() {
         events.extend(stream.end().unwrap());
         assert_eq!(collect(events).usage, Some(counts), "{model}");
     }
+}
+
+#[test]
+fn converse_cache_reads_do_not_discount_uncached_input() {
+    use crate::cost::{ModelPricing, estimate_cost};
+    let req = request("converse/us.amazon.nova-lite-v1:0");
+    let reply = json!({
+        "stopReason":"end_turn","output":{"message":{"content":[{"text":"ok"}]}},
+        "usage":{"inputTokens":100,"cacheReadInputTokens":60,"outputTokens":20}
+    });
+    let data = completion(&req, reply.to_string().as_bytes()).unwrap();
+    let usage = convert::complete(&data).unwrap().usage.unwrap();
+    assert_eq!(usage.input_tokens, 160);
+    assert_eq!(usage.total_tokens, 180);
+    let pricing = ModelPricing {
+        input_per_token: Some(1.0),
+        cache_read_input_per_token: Some(0.5),
+        ..Default::default()
+    };
+    let cost = estimate_cost(&pricing, &usage);
+    assert_eq!(cost.input_cost, 100.0);
+    assert_eq!(cost.cache_cost, 30.0);
 }
 
 #[test]

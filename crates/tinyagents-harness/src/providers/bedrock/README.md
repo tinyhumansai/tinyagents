@@ -97,6 +97,9 @@ streaming and token limits are rejected.
   `Failed` so a partial tool call cannot be mistaken for a complete one.
   ConverseStream requires a stop event followed by usage metadata. Malformed
   model output and tool use fail the turn. SSE lines are limited to 1 MiB.
+- Usage includes cache reads and writes in the input total exactly once.
+  For example, 100 uncached input tokens, 60 cache reads and 20 output
+  tokens give 160 input tokens and 180 total tokens.
 
 ## Verification
 
