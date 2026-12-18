@@ -83,6 +83,12 @@ streaming and token limits are rejected.
 | Messages and Claude Invoke | `temperature`, `top_p`, `top_k`, `stop_sequences`, `thinking` |
 | Converse and Nova Invoke | Use typed settings only |
 
+For Claude Messages and Invoke, omit `temperature`, `top_p` and `top_k`
+when using extended thinking. The adapter cannot replay the original
+signed thinking blocks Claude requires for tool results. Disable thinking
+for tool calls and continuations. These checks run before signing and
+apply to both regular and streamed requests.
+
 ## Request lifecycle
 
 - `convert.rs` replays named system sections, including replacements and

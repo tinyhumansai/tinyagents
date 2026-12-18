@@ -3,7 +3,7 @@ use super::convert;
 use super::types::{Api, Endpoint, Request};
 use serde_json::{Map, json};
 use tinyinference_llm::model::ResponseFormat;
-use tinyinference_llm::{Error, ModelRequest, Result};
+use tinyinference_llm::{Error, Message, ModelRequest, Result};
 
 impl Endpoint<'_> {
     pub(super) fn request(
@@ -90,8 +90,31 @@ impl Request {
         }
         let temperature = settings.contains_key("temperature");
         let nucleus = settings.contains_key(top_p);
+        let sampling = temperature || nucleus || settings.contains_key("top_k");
+        if let Some(thinking) = settings.get("thinking")
+            && thinking["type"] != "disabled"
+        {
+            // Claude requires the original signed thinking blocks on tool
+            // continuations. The adapter currently retains only visible text.
+            let returning_results = input
+                .messages
+                .iter()
+                .rev()
+                .take_while(|message| !matches!(message, Message::Assistant(_)))
+                .any(|message| matches!(message, Message::Tool(_)));
+            if self.body.get("tools").is_some() || returning_results {
+                return Err(Error::Unsupported(
+                    "Claude thinking with tools requires signed thinking block replay. Disable thinking for tool calls and results.".into(),
+                ));
+            }
+            if sampling {
+                return Err(Error::Validation(
+                    "Omit temperature, top_p and top_k when using Claude thinking.".into(),
+                ));
+            }
+        }
         let claude = self.model.split_once("anthropic.claude-").map(|(_, id)| id);
-        if (temperature || nucleus || settings.contains_key("top_k"))
+        if sampling
             && (claude.is_some_and(|id| {
                 id.starts_with("opus-4-7")
                     || id.starts_with("opus-4-8")

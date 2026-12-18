@@ -4,6 +4,89 @@ use serde_json::Value;
 const RUNTIME: &str = "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1";
 const MANTLE: &str = "https://bedrock-mantle.us-east-1.api.aws/v1";
 
+const CLAUDE_ROUTES: [(&str, &str); 3] = [
+    (
+        RUNTIME,
+        "invoke/us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    ),
+    (
+        RUNTIME,
+        "messages/us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    ),
+    (MANTLE, "messages/anthropic.claude-sonnet-4-5"),
+];
+
+#[test]
+fn claude_thinking_requires_a_tool_free_turn() {
+    use tinyinference_llm::{ToolSchema, model::ToolChoice};
+    let tools = ModelRequest::new(vec![Message::user("What time is it?")])
+        .with_tools(vec![ToolSchema::new(
+            "clock",
+            "Read time",
+            json!({"type":"object"}),
+        )])
+        .with_max_tokens(4096);
+    let thinking = tools
+        .clone()
+        .with_provider_option("thinking", json!({"type":"enabled","budget_tokens":1024}));
+    let disabled = tools
+        .clone()
+        .with_provider_option("thinking", json!({"type":"disabled"}));
+    let no_tools = thinking.clone().with_tool_choice(ToolChoice::None);
+    let continuation = ModelRequest::new(vec![Message::tool("id", "12:00")])
+        .with_provider_option("thinking", json!({"type":"adaptive"}));
+    for (base, route) in CLAUDE_ROUTES {
+        let ep = Endpoint::parse(base).unwrap();
+        for stream in [false, true] {
+            for request in [&thinking, &continuation] {
+                assert!(
+                    matches!(ep.request(request, route, stream), Err(Error::Unsupported(e)) if e.contains("tool"))
+                );
+            }
+            for request in [&tools, &disabled] {
+                let body = ep.request(request, route, stream).unwrap().body;
+                assert_eq!(body["tools"][0]["name"], "clock");
+            }
+            let body = ep.request(&no_tools, route, stream).unwrap().body;
+            assert!(body.get("tools").is_none());
+            assert_eq!(body["thinking"]["budget_tokens"], 1024);
+        }
+    }
+}
+
+#[test]
+fn claude_thinking_conflicts_with_typed_and_provider_sampling() {
+    let thinking = ModelRequest::default()
+        .with_max_tokens(4096)
+        .with_provider_option("thinking", json!({"type":"enabled","budget_tokens":1024}));
+    let conflicts = [
+        thinking.clone().with_temperature(0.0),
+        thinking.clone().with_top_p(0.5),
+        thinking
+            .clone()
+            .with_provider_option("temperature", json!(0.0)),
+        thinking.clone().with_provider_option("top_p", json!(0.5)),
+        thinking.clone().with_provider_option("top_k", json!(20)),
+    ];
+    for (base, route) in CLAUDE_ROUTES {
+        let ep = Endpoint::parse(base).unwrap();
+        for stream in [false, true] {
+            for request in &conflicts {
+                assert!(
+                    matches!(ep.request(request, route, stream), Err(Error::Validation(e)) if e.contains("thinking"))
+                );
+            }
+            let body = ep.request(&thinking, route, stream).unwrap().body;
+            assert_eq!(body["thinking"]["type"], "enabled");
+            let plain = ModelRequest::default().with_temperature(0.0);
+            assert_eq!(
+                ep.request(&plain, route, stream).unwrap().body["temperature"],
+                0.0
+            );
+        }
+    }
+}
+
 #[test]
 fn sampling_and_stop_fields_follow_the_selected_protocol() {
     for (route, nested, stop_key) in [

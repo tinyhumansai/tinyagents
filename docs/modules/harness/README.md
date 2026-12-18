@@ -11,6 +11,8 @@ ARN, call `with_image_input(true)` to preserve inline images during handoff.
 Both call paths validate [generation settings](../../../crates/tinyagents-harness/src/providers/bedrock/README.md#generation-settings)
 before signing. Unsupported output modes and conflicting provider options
 fail locally without consuming a physical attempt.
+Claude Messages and Invoke reject active thinking when the request offers
+tools, returns tool results or sets sampling controls.
 Regular replies and stream completions report the full prompt size. The
 adapter adds separate cache reads and writes to native input counts and
 keeps the inclusive input counts from Chat and Responses. Cache and
