@@ -22,6 +22,13 @@ fn collect(events: Vec<Value>) -> ModelResponse {
 
 #[test]
 fn regular_and_streamed_usage_keep_cache_and_reasoning_details() {
+    use crate::cost::{ModelPricing, estimate_cost};
+    let pricing = ModelPricing {
+        input_per_token: Some(1.0),
+        cache_read_input_per_token: Some(0.5),
+        cache_creation_input_per_token: Some(2.0),
+        ..Default::default()
+    };
     for (model, mut reply, usage, expected_input) in [
         (
             "chat/openai.gpt-oss-20b-1:0",
@@ -57,6 +64,12 @@ fn regular_and_streamed_usage_keep_cache_and_reasoning_details() {
         assert_eq!(counts.cache_read_tokens, 60);
         assert_eq!(counts.cache_creation_tokens, 9);
         assert_eq!(counts.reasoning_tokens, 7);
+        let cost = estimate_cost(&pricing, &counts);
+        // Chat and Responses include both cache counts in their 100 tokens.
+        // Native services report 100 uncached tokens plus the two counts.
+        let uncached = if expected_input == 100 { 31.0 } else { 100.0 };
+        assert_eq!(cost.input_cost, uncached, "{model}");
+        assert_eq!(cost.cache_cost, 48.0, "{model}");
 
         let mut stream = Stream::new(&req);
         let mut events = Vec::new();

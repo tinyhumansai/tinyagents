@@ -93,12 +93,8 @@ fn select_tier(pricing: &ModelPricing, input_tokens: u64) -> Option<&PriceTier> 
 /// priced independently when the catalog provides those rates and folded into
 /// `cache_cost`.
 ///
-/// Providers report `cache_read_tokens` as a *subset* of `input_tokens` (and
-/// `reasoning_tokens` as a subset of `output_tokens`), not an addition to
-/// them. Pricing the full `input_tokens`/`output_tokens` count at the
-/// standard rate *and* separately pricing the cached/reasoning subset would
-/// double-charge those tokens, so the standard-rate cost is computed on the
-/// non-cached/non-reasoning remainder only.
+/// The input total includes both cache reads and cache writes. The output
+/// total includes reasoning. Only the remaining tokens use standard rates.
 ///
 /// When `pricing` declares [`ModelPricing::tiers`], the tier matching this
 /// call's `usage.input_tokens` (see `select_tier`) supplies the input,
@@ -120,7 +116,10 @@ pub fn estimate_cost(pricing: &ModelPricing, usage: &Usage) -> CostTotals {
         .and_then(|t| t.cache_write)
         .or(pricing.cache_creation_input_per_token);
 
-    let billable_input_tokens = usage.input_tokens.saturating_sub(usage.cache_read_tokens);
+    let billable_input_tokens = usage
+        .input_tokens
+        .saturating_sub(usage.cache_read_tokens)
+        .saturating_sub(usage.cache_creation_tokens);
     let billable_output_tokens = usage.output_tokens.saturating_sub(usage.reasoning_tokens);
 
     let mut totals = CostTotals {

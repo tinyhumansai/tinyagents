@@ -104,8 +104,9 @@ apply to both regular and streamed requests.
   ConverseStream requires a stop event followed by usage metadata. Malformed
   model output and tool use fail the turn. SSE lines are limited to 1 MiB.
 - Usage includes cache reads and writes in the input total exactly once.
-  For example, 100 uncached input tokens, 60 cache reads and 20 output
-  tokens give 160 input tokens and 180 total tokens.
+  For example, 100 uncached input tokens, 60 cache reads, 9 cache writes
+  and 20 output tokens give 169 input tokens and 189 total tokens. Only
+  the 100 uncached tokens are priced at the standard input rate.
 
 ## Verification
 

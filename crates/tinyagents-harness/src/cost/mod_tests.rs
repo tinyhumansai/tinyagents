@@ -218,16 +218,13 @@ fn estimates_each_component() {
         context_window_tokens: None,
     };
     let cost = estimate_cost(&pricing(), &usage);
-    // cache_read_tokens (100) and reasoning_tokens (10) are subsets of
-    // input_tokens/output_tokens, so the standard-rate cost only applies to
-    // the non-cached/non-reasoning remainder: (1000-100)*0.001 = 0.9,
-    // (500-10)*0.002 = 0.98.
-    assert!((cost.input_cost - 0.9).abs() < 1e-9);
+    // 1000 input tokens include 100 reads and 200 writes.
+    assert!((cost.input_cost - 0.7).abs() < 1e-9);
     assert!((cost.output_cost - 0.98).abs() < 1e-9);
     // 100*0.0001 + 200*0.0005 = 0.01 + 0.1 = 0.11
     assert!((cost.cache_cost - 0.11).abs() < 1e-9);
     assert!((cost.reasoning_cost - 0.03).abs() < 1e-9);
-    assert!((cost.total_cost - 2.02).abs() < 1e-9);
+    assert!((cost.total_cost - 1.82).abs() < 1e-9);
 }
 
 #[test]

@@ -79,6 +79,11 @@ the tier-selection and fallback tests, and
 `crates/tinyagents-registry/src/bin/catalog_gen.rs` for how the generator
 maps `models.dev`'s `cost.tiers` shape into `PriceTier`s.
 
+Tier selection uses the full input count. For a prompt with 169 input
+tokens, 60 cache reads and 9 cache writes, `estimate_cost` bills 100 tokens
+at the standard input rate. The 60 reads and 9 writes use their respective
+cache rates exactly once.
+
 ## Budget Enforcement
 
 Budget policy should support:
