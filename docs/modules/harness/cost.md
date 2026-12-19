@@ -81,8 +81,9 @@ maps `models.dev`'s `cost.tiers` shape into `PriceTier`s.
 
 Tier selection uses the full input count. For a prompt with 169 input
 tokens, 60 cache reads and 9 cache writes, `estimate_cost` bills 100 tokens
-at the standard input rate. The 60 reads and 9 writes use their respective
-cache rates exactly once.
+at the standard input rate when the catalog supplies a write rate. An
+explicit zero makes the writes free. If neither the tier nor the flat table
+specifies a write rate, all 109 non-read tokens use the standard input rate.
 
 ## Budget Enforcement
 

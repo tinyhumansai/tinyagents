@@ -105,8 +105,9 @@ apply to both regular and streamed requests.
   model output and tool use fail the turn. SSE lines are limited to 1 MiB.
 - Usage includes cache reads and writes in the input total exactly once.
   For example, 100 uncached input tokens, 60 cache reads, 9 cache writes
-  and 20 output tokens give 169 input tokens and 189 total tokens. Only
-  the 100 uncached tokens are priced at the standard input rate.
+  and 20 output tokens give 169 input tokens and 189 total tokens. The
+  100 uncached tokens use the standard input rate. The 9 writes also use
+  that rate when the catalog omits a cache-write price.
 
 ## Verification
 

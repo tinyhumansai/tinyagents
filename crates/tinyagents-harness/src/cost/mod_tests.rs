@@ -250,6 +250,28 @@ fn cache_and_reasoning_tokens_are_not_double_counted() {
 }
 
 #[test]
+fn cache_writes_fall_back_to_input_only_when_unpriced() {
+    let usage = Usage {
+        cache_read_tokens: 60,
+        cache_creation_tokens: 9,
+        ..Usage::new(169, 0)
+    };
+    let mut rates = ModelPricing {
+        input_per_token: Some(1.0),
+        cache_read_input_per_token: Some(0.5),
+        ..Default::default()
+    };
+    let cost = estimate_cost(&rates, &usage);
+    assert_eq!(cost.input_cost, 109.0);
+    assert_eq!(cost.cache_cost, 30.0);
+
+    rates.cache_creation_input_per_token = Some(0.0);
+    let cost = estimate_cost(&rates, &usage);
+    assert_eq!(cost.input_cost, 100.0);
+    assert_eq!(cost.cache_cost, 30.0);
+}
+
+#[test]
 fn missing_prices_are_zero() {
     let usage = Usage::new(100, 100);
     let cost = estimate_cost(&ModelPricing::default(), &usage);
