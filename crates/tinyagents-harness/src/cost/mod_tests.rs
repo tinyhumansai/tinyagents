@@ -218,16 +218,13 @@ fn estimates_each_component() {
         context_window_tokens: None,
     };
     let cost = estimate_cost(&pricing(), &usage);
-    // cache_read_tokens (100) and reasoning_tokens (10) are subsets of
-    // input_tokens/output_tokens, so the standard-rate cost only applies to
-    // the non-cached/non-reasoning remainder: (1000-100)*0.001 = 0.9,
-    // (500-10)*0.002 = 0.98.
-    assert!((cost.input_cost - 0.9).abs() < 1e-9);
+    // 1000 input tokens include 100 reads and 200 writes.
+    assert!((cost.input_cost - 0.7).abs() < 1e-9);
     assert!((cost.output_cost - 0.98).abs() < 1e-9);
     // 100*0.0001 + 200*0.0005 = 0.01 + 0.1 = 0.11
     assert!((cost.cache_cost - 0.11).abs() < 1e-9);
     assert!((cost.reasoning_cost - 0.03).abs() < 1e-9);
-    assert!((cost.total_cost - 2.02).abs() < 1e-9);
+    assert!((cost.total_cost - 1.82).abs() < 1e-9);
 }
 
 #[test]
@@ -250,6 +247,28 @@ fn cache_and_reasoning_tokens_are_not_double_counted() {
     let cost = estimate_cost(&pricing(), &usage);
     assert_eq!(cost.input_cost, 0.0);
     assert!((cost.cache_cost - 9.0).abs() < 1e-9);
+}
+
+#[test]
+fn cache_writes_fall_back_to_input_only_when_unpriced() {
+    let usage = Usage {
+        cache_read_tokens: 60,
+        cache_creation_tokens: 9,
+        ..Usage::new(169, 0)
+    };
+    let mut rates = ModelPricing {
+        input_per_token: Some(1.0),
+        cache_read_input_per_token: Some(0.5),
+        ..Default::default()
+    };
+    let cost = estimate_cost(&rates, &usage);
+    assert_eq!(cost.input_cost, 109.0);
+    assert_eq!(cost.cache_cost, 30.0);
+
+    rates.cache_creation_input_per_token = Some(0.0);
+    let cost = estimate_cost(&rates, &usage);
+    assert_eq!(cost.input_cost, 100.0);
+    assert_eq!(cost.cache_cost, 30.0);
 }
 
 #[test]

@@ -102,6 +102,11 @@ println!("{}", run.text().unwrap_or_default());
 
 ## Harness
 
+Enable the harness's `bedrock` feature to use
+[Amazon Bedrock Runtime and Mantle](crates/tinyagents-harness/src/providers/bedrock/README.md).
+`BedrockModel` implements `ChatModel` for regular and streamed calls. It accepts
+Bedrock API keys and AWS credentials with Signature Version 4.
+
 `tinyagents-harness` runs the model/tool agent loop: provider-neutral model
 calls, typed tool definitions, middleware, structured output, streaming,
 usage and cost accounting, retries and limits, response caching, and a testkit
