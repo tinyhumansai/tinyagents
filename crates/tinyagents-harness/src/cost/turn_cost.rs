@@ -45,6 +45,7 @@ pub fn estimate_call_cost_usd(pricing: Option<&ModelPricing>, usage: &CallUsage)
         input_tokens: usage.usage.input_tokens,
         output_tokens: usage.usage.output_tokens,
         cache_read_tokens: usage.cached_input_tokens().min(usage.usage.input_tokens),
+        cache_creation_tokens: usage.usage.cache_creation_tokens,
         ..Default::default()
     };
     Some(estimate_cost(pricing, &usage).total_cost)
