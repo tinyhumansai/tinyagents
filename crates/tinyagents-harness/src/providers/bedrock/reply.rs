@@ -1,7 +1,7 @@
 //! Present AWS event frames and SSE as the app's Chat Completions stream.
 //! Errors and truncated replies stop the turn before a tool can run.
 use super::calls;
-use super::types::{Answer, Api, Request, Stream};
+use super::types::{Answer, Api, Replay, Request, Stream};
 use aws_smithy_eventstream::frame::{DecodedFrame, MessageFrameDecoder};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::BytesMut;
@@ -93,6 +93,9 @@ pub(super) fn completion(req: &Request, raw: &[u8]) -> Result<Value, String> {
         }
         let choice = &v["choices"][0];
         let msg = &choice["message"];
+        if msg.get("bedrock_replay").is_some() {
+            return Err("Unexpected Chat replay metadata.".into());
+        }
         if !msg["refusal"].is_null() {
             return Err("Bedrock refused the response.".into());
         }
@@ -137,7 +140,14 @@ pub(super) fn completion(req: &Request, raw: &[u8]) -> Result<Value, String> {
     };
     let mut text = String::new();
     let mut calls = Vec::new();
-    for part in parts.as_array().ok_or("Missing Bedrock output.")? {
+    let mut replay = Replay::default();
+    for (index, part) in parts
+        .as_array()
+        .ok_or("Missing Bedrock output.")?
+        .iter()
+        .enumerate()
+    {
+        replay.capture(req.api, index as u64, part)?;
         if part.get("text").is_some() || part["type"] == "text" {
             text.push_str(part["text"].as_str().ok_or("Invalid Bedrock text block.")?);
         } else if let Some(call) = part.get("toolUse") {
@@ -179,6 +189,9 @@ pub(super) fn completion(req: &Request, raw: &[u8]) -> Result<Value, String> {
     calls::validate(&calls)?;
     let reason = finish(stop, !calls.is_empty())?;
     let mut message = json!({"role":"assistant","content":text});
+    if let Some(state) = replay.state(req) {
+        message["bedrock_replay"] = state;
+    }
     if !calls.is_empty() {
         message["tool_calls"] = json!(calls);
     }
@@ -198,6 +211,7 @@ impl Stream {
             answer: Answer::new(&req.model),
             tools: Default::default(),
             data: String::new(),
+            replay: Replay::default(),
             counts: json!({}),
             reason: None,
             ended: false,
@@ -357,6 +371,7 @@ impl Stream {
             let text = piece.as_str().ok_or("Invalid Bedrock text delta.")?;
             self.emit(json!({"content":text}), None, out);
         }
+        self.replay.event(self.api, kind, e)?;
         self.tool_event(kind, e)?;
         match kind {
             "message_delta" if matches!(self.api, Api::Messages | Api::Invoke) => {

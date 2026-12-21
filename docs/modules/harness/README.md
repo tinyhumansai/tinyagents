@@ -21,6 +21,9 @@ fail locally without consuming a physical attempt.
 Chat and Responses translate the harness reasoning effort for each request.
 Claude Messages and Invoke reject active thinking when the request offers
 tools, returns tool results or sets sampling controls.
+Preserve complete assistant messages when saving history. Bedrock keeps
+signed Converse blocks and stateless Responses reasoning in provider
+extensions scoped to the original model, regional service and operation.
 Regular replies and stream completions report the full prompt size. The
 adapter adds separate cache reads and writes to native input counts and
 keeps the inclusive input counts from Chat and Responses. Cache and

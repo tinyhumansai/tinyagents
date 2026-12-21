@@ -2,6 +2,7 @@
 //! See the module README for region, model and authentication examples.
 mod calls;
 mod convert;
+mod replay;
 mod reply;
 mod request;
 mod settings;
@@ -234,6 +235,7 @@ impl<State: Send + Sync> ChatModel<State> for BedrockModel {
             }
             match acc.finish() {
                 Ok(mut response) => {
+                    decoder.replay.attach(&wire, &mut response);
                     response.finish_reason = finish;
                     yield ModelStreamItem::Completed(response.inherit_correlation(correlation));
                 }

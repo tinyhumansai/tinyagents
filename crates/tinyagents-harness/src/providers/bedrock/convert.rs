@@ -65,6 +65,13 @@ pub(super) fn payload(input: &ModelRequest, default: &str, stream: bool) -> Resu
             }
             Message::Assistant(a) => {
                 let mut turn = json!({"role":"assistant","content":visible_text(&a.content)});
+                for block in &a.content {
+                    if let ContentBlock::ProviderExtension(value) = block
+                        && let Some(state) = value.get("bedrock_replay")
+                    {
+                        turn["bedrock_replay"] = state.clone();
+                    }
+                }
                 if !a.tool_calls.is_empty() {
                     turn["tool_calls"]=Value::Array(a.tool_calls.iter().map(|tc|json!({
                         "type":"function","id":tc.id,"function":{"name":tc.name,"arguments":tc.arguments.to_string()}
@@ -152,6 +159,11 @@ pub(super) fn complete(data: &Value) -> Result<ModelResponse> {
         .ok_or_else(|| Error::Model("Empty Bedrock response".into()))?;
     let message = &choice["message"];
     let mut out = ModelResponse::assistant(message["content"].as_str().unwrap_or_default());
+    if let Some(state) = message.get("bedrock_replay") {
+        out.message.content.push(ContentBlock::ProviderExtension(
+            json!({"bedrock_replay":state}),
+        ));
+    }
     for call in message["tool_calls"].as_array().into_iter().flatten() {
         let id = call["id"].as_str().unwrap_or_default();
         let name = call["function"]["name"].as_str().unwrap_or_default();

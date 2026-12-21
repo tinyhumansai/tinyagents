@@ -55,6 +55,12 @@ ARN or system profile ARN. Choose Converse for opaque profiles and other
 supported Runtime model families. The model itself must support any tools
 and image input you use. Supply images as inline base64 data URIs.
 Responses uses `store=false` and the caller supplies conversation history.
+Keep the full assistant message in history. The adapter stores signed
+and redacted Converse blocks and Responses reasoning items in a private
+`ProviderExtension` with their original positions. Treat stored history
+as sensitive. GPT-5 and GPT-6 Responses requests ask for encrypted reasoning.
+Replaying this state on a different model, region, service or API fails
+before dispatch. Start a new conversation when switching these targets.
 Responses tool output preserves inline images in ordered content arrays.
 Converse omits blank assistant text and sends `(no output)` for a blank tool result.
 An opaque application inference profile defaults to text input. If it points
@@ -101,8 +107,9 @@ apply to both regular and streamed requests.
 ## Request lifecycle
 
 - `convert.rs` replays named system sections, including replacements and
-  removals, into one prompt. JSON blocks become text. Host records and
-  reasoning stay local. User and tool images must be inline.
+  removals, into one prompt. JSON blocks become text. Host records stay
+  local. `replay.rs` keeps reasoning separate from visible text and
+  restores it on compatible requests. User and tool images must be inline.
 - `request.rs` selects a regional endpoint and translates the request.
   `sign.rs` signs the final body or supplies the API key. Neither key
   nor AWS credentials are serialized into a model request.

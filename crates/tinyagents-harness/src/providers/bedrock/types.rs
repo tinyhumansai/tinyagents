@@ -53,6 +53,9 @@ pub(super) struct ToolBlock {
     pub(super) closed: bool,
 }
 
+#[derive(Default)]
+pub(super) struct Replay(pub(super) BTreeMap<u64, Value>);
+
 pub(super) struct Stream {
     pub(super) api: Api,
     pub(super) model: String,
@@ -61,6 +64,7 @@ pub(super) struct Stream {
     pub(super) answer: Answer,
     pub(super) tools: BTreeMap<u64, ToolBlock>,
     pub(super) data: String,
+    pub(super) replay: Replay,
     pub(super) counts: Value,
     pub(super) reason: Option<String>,
     pub(super) ended: bool,

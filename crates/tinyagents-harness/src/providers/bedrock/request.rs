@@ -86,6 +86,11 @@ impl<'a> Endpoint<'a> {
         let budget = chat["max_completion_tokens"]
             .as_u64()
             .or_else(|| chat["max_tokens"].as_u64());
+        for message in list(&chat["messages"]) {
+            if let Some(state) = message.get("bedrock_replay") {
+                super::replay::check_target(state, &root, api, &model)?;
+            }
+        }
         let (url, body) = match api {
             Api::Chat => {
                 chat["model"] = json!(model);
@@ -106,6 +111,9 @@ impl<'a> Endpoint<'a> {
                 body["stream"] = json!(stream);
                 // History is supplied by the application, not retained server-side.
                 body["store"] = json!(false);
+                if model.contains("openai.gpt-5") || model.contains("openai.gpt-6") {
+                    body["include"] = json!(["reasoning.encrypted_content"]);
+                }
                 if let Some(n) = budget {
                     if n < 16 {
                         return Err("Bedrock Responses requires at least 16 output tokens.".into());
@@ -283,6 +291,7 @@ fn messages(chat: &Value, converse: bool) -> Result<Value, String> {
                 json!({"type":"tool_use","id":id,"name":name,"input":input})
             });
         }
+        super::replay::insert(message, &mut content, 0)?;
         let role = if role == "assistant" {
             "assistant"
         } else {
@@ -344,6 +353,7 @@ fn messages(chat: &Value, converse: bool) -> Result<Value, String> {
 fn responses(chat: &Value) -> Result<Value, String> {
     let mut input = Vec::new();
     for m in list(&chat["messages"]) {
+        let start = input.len();
         let role = &m["role"];
         let content = &m["content"];
         if role == "tool" || (!content.is_null() && content != "") {
@@ -374,6 +384,7 @@ fn responses(chat: &Value) -> Result<Value, String> {
         for call in list(&m["tool_calls"]) {
             input.push(json!({"type":"function_call","call_id":call["id"],"name":call["function"]["name"],"arguments":call["function"]["arguments"]}));
         }
+        super::replay::insert(m, &mut input, start)?;
     }
     let mut out = json!({"input":input});
     if !list(&chat["tools"]).is_empty() {
