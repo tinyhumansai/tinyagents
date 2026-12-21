@@ -116,7 +116,9 @@ apply to both regular and streamed requests.
 - `reply.rs` decodes AWS frames and multiline SSE incrementally. Text
   streams immediately. GPT-OSS leading reasoning blocks stay private.
   Each SSE line and event is limited to 1 MiB. Chat requires a finish
-  reason and `[DONE]`. Messages requires a reason and `message_stop`.
+  reason and `[DONE]`. Mantle GPT-OSS can also end with a complete
+  usage-only chunk after the finish reason and clean EOF.
+  Messages requires a reason and `message_stop`.
   ConverseStream requires a stop followed by usage metadata.
 - `calls.rs` buffers tool input by block index. The adapter emits one
   complete `ToolCallDelta` per call in index order after validating the
@@ -144,3 +146,6 @@ TINYAGENTS_LIVE=1 AWS_REGION=us-east-1 BEDROCK_TEST_SURFACE=runtime-converse \
 Set `BEDROCK_TEST_STREAM=0` for a regular reply. For synthetic tool or
 picture checks use `BEDROCK_TEST_MODE=tool` or `BEDROCK_TEST_MODE=image`.
 Use a supported model and keep real credentials outside config files.
+For a two-request continuation set `BEDROCK_TEST_MODE=tool-result` for
+a marker or `tool-image` for a color check with a vision model. These
+checks use the returned call ID and a synthetic tool result.

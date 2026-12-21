@@ -68,5 +68,6 @@ pub(super) struct Stream {
     pub(super) counts: Value,
     pub(super) reason: Option<String>,
     pub(super) ended: bool,
+    pub(super) mantle_oss_chat: bool,
     pub(super) metadata_received: bool,
 }

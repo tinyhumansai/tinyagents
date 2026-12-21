@@ -7,6 +7,8 @@ accumulator folds text and indexed tool arguments into the final response.
 Bedrock streams text immediately and releases complete tool deltas only
 after checking the terminal outcome, IDs and JSON objects for every call.
 An interrupted tool batch fails as a unit, including earlier complete calls.
+Mantle GPT-OSS Chat can end with usage after a finish reason. A transport
+terminator alone never completes a Chat reply.
 On Mantle, the model ID selects the Chat Completions and Responses path
 before the client signs or authenticates the request.
 Per-call overrides select the Mantle path on either constructor.

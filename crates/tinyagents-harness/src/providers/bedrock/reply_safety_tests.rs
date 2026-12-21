@@ -259,3 +259,34 @@ fn only_leading_reasoning_blocks_are_private() {
         assert_eq!(answer, expected, "split {split}");
     }
 }
+
+#[test]
+fn only_mantle_oss_accepts_usage_after_finish_in_place_of_done() {
+    let ep = super::super::Endpoint::parse("https://bedrock-mantle.us-east-1.api.aws/v1").unwrap();
+    let oss = ep
+        .prepare(json!({"model":"chat/openai.gpt-oss-20b","stream":true}))
+        .unwrap();
+    let hosted = ep
+        .prepare(json!({"model":"chat/openai.gpt-5.4","stream":true}))
+        .unwrap();
+    let runtime = request("chat/openai.gpt-oss-20b-1:0");
+    let stop = "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\n";
+    let usage =
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":1}}\n\n";
+    for (wire, body, ok) in [
+        (&oss, format!("{stop}{usage}"), true),
+        (&oss, format!("{usage}{stop}"), false),
+        (&oss, stop.into(), false),
+        (&oss, usage.into(), false),
+        (&hosted, format!("{stop}{usage}"), false),
+        (&runtime, format!("{stop}{usage}"), false),
+    ] {
+        let mut stream = Stream::new(wire);
+        stream.feed(body.as_bytes()).unwrap();
+        let result = stream.end();
+        assert_eq!(result.is_ok(), ok);
+        if ok {
+            assert_eq!(result.unwrap()[0]["usage"]["prompt_tokens"], 4);
+        }
+    }
+}

@@ -215,6 +215,9 @@ impl Stream {
             counts: json!({}),
             reason: None,
             ended: false,
+            mantle_oss_chat: req.api == Api::Chat
+                && req.url.starts_with("https://bedrock-mantle.")
+                && req.model.starts_with("openai.gpt-oss-"),
             metadata_received: false,
         }
     }
@@ -328,6 +331,16 @@ impl Stream {
         }
         if self.api == Api::Chat {
             let Some(choice) = e.pointer("/choices/0") else {
+                // Mantle GPT-OSS can end cleanly after the requested usage
+                // event. It sends no [DONE] in that variant.
+                if self.mantle_oss_chat
+                    && self.reason.is_some()
+                    && e["choices"].as_array().is_some_and(Vec::is_empty)
+                    && e["usage"]["prompt_tokens"].is_u64()
+                    && e["usage"]["completion_tokens"].is_u64()
+                {
+                    self.ended = true;
+                }
                 return Ok(());
             };
             let mut delta = choice["delta"].clone();

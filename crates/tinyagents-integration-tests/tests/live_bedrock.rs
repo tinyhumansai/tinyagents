@@ -1,4 +1,4 @@
-//! One billable request to a selected Bedrock endpoint, using API keys or IAM.
+//! Billable Bedrock checks. Tool continuations use two requests.
 mod common;
 
 use serde_json::json;
@@ -6,6 +6,13 @@ use tinyagents_harness::BedrockModel;
 use tinyinference_llm::message::{ImageRef, UserMessage};
 use tinyinference_llm::model::collect_model_stream;
 use tinyinference_llm::{ChatModel, ContentBlock, Message, ModelRequest, Result, ToolSchema};
+
+fn picture() -> ContentBlock {
+    ContentBlock::Image(ImageRef {
+                    url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAIAAADYYG7QAAAAQUlEQVR4nO3OQQ0AMBAEofNvupWx8yBBAHf3YvYDISEhoZj9QEhISChmPxASEhKK2Q+EhISEYvYDISEhoZj9oB368AX3eWaj93YAAAAASUVORK5CYII=".into(),
+                    mime_type: Some("image/png".into()),
+                })
+}
 
 #[tokio::test]
 #[ignore = "network: set TINYAGENTS_LIVE=1 and run with --ignored"]
@@ -24,42 +31,70 @@ async fn live_bedrock() -> Result<()> {
     };
     let mode = std::env::var("BEDROCK_TEST_MODE").unwrap_or_default();
     let mut input = ModelRequest {
-        max_tokens: Some(if mode == "tool" { 512 } else { 128 }),
+        max_tokens: Some(if mode.starts_with("tool") { 512 } else { 128 }),
         ..Default::default()
     };
     let prompt = match mode.as_str() {
-        "tool" => {
+        "tool" | "tool-image" | "tool-result" => {
             input.tools.push(ToolSchema::new(
                 "locate",
                 "Locate a city",
                 json!({"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}),
             ));
-            Message::user("Use locate now with city Paris.")
+            Message::user(match mode.as_str() {
+                "tool-image" => {
+                    "Use locate with city Paris. Then reply with the color of the returned image."
+                }
+                "tool-result" => {
+                    "Use locate with city Paris. Then reply with only the marker in the result."
+                }
+                _ => "Use locate now with city Paris.",
+            })
         }
         "image" => Message::User(UserMessage {
             content: vec![
                 ContentBlock::Text("In one word, what color is this?".to_string()),
-                ContentBlock::Image(ImageRef {
-                    url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAIAAADYYG7QAAAAQUlEQVR4nO3OQQ0AMBAEofNvupWx8yBBAHf3YvYDISEhoZj9QEhISChmPxASEhKK2Q+EhISEYvYDISEhoZj9oB368AX3eWaj93YAAAAASUVORK5CYII=".into(),
-                    mime_type: Some("image/png".into()),
-                }),
+                picture(),
             ],
         }),
         _ => Message::user("Reply only OK."),
     };
     input.messages.push(prompt);
-    let output = if std::env::var("BEDROCK_TEST_STREAM").as_deref() == Ok("1") {
-        collect_model_stream(client.stream(&(), input).await?).await?
-    } else {
-        client.invoke(&(), input).await?
+    let call = |request| async {
+        if std::env::var("BEDROCK_TEST_STREAM").as_deref() == Ok("1") {
+            collect_model_stream(client.stream(&(), request).await?).await
+        } else {
+            client.invoke(&(), request).await
+        }
     };
+    let output = call(input.clone()).await?;
     match mode.as_str() {
-        "tool" => assert!(
-            output
-                .tool_calls()
-                .iter()
-                .any(|c| c.name == "locate" && c.arguments["city"] == "Paris")
-        ),
+        "tool" | "tool-image" | "tool-result" => {
+            assert_eq!(output.finish_reason.as_deref(), Some("tool_calls"));
+            assert_eq!(output.tool_calls().len(), 1);
+            let tc = &output.tool_calls()[0];
+            assert!(!tc.id.is_empty() && tc.name == "locate" && tc.arguments["city"] == "Paris");
+            if mode == "tool" {
+                return Ok(());
+            }
+            let mut result = Message::tool(&tc.id, "marker: CEDAR7359");
+            let expected = if mode == "tool-image" {
+                let Message::Tool(t) = &mut result else {
+                    unreachable!()
+                };
+                t.content = vec![ContentBlock::Text("Sample".into()), picture()];
+                "blue"
+            } else {
+                "cedar7359"
+            };
+            input
+                .messages
+                .extend([Message::Assistant(output.message), result]);
+            let answer = call(input).await?;
+            assert!(
+                answer.tool_calls().is_empty() && answer.text().to_lowercase().contains(expected)
+            );
+        }
         "image" => assert!(output.text().to_lowercase().contains("blue")),
         _ => assert!(
             output.text().to_uppercase().contains("OK") && !output.text().contains("<reasoning>")
