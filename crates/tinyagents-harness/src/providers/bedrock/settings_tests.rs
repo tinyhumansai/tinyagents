@@ -271,3 +271,44 @@ fn schema_uses_the_native_format_for_each_api() {
         Err(Error::Unsupported(_))
     ));
 }
+
+#[test]
+fn reasoning_effort_follows_the_effective_api() {
+    use tinyinference_llm::model::ReasoningEffort;
+    let ep = Endpoint::parse(MANTLE).unwrap();
+    for stream in [false, true] {
+        for (route, key, path) in [
+            (
+                "chat/openai.gpt-oss-20b",
+                "reasoning_effort",
+                "/reasoning_effort",
+            ),
+            (
+                "responses/openai.gpt-oss-20b",
+                "reasoning",
+                "/reasoning/effort",
+            ),
+        ] {
+            let req = ModelRequest::default()
+                .with_model(route)
+                .with_reasoning_effort(ReasoningEffort::High);
+            let wire = ep.request(&req, "chat/unused", stream).unwrap();
+            assert_eq!(wire.body.pointer(path).unwrap(), "high");
+            assert!(
+                ep.request(&req.with_provider_option(key, json!("low")), route, stream)
+                    .is_err()
+            );
+            let off = ModelRequest::default().with_reasoning_effort(ReasoningEffort::None);
+            assert!(ep.request(&off, route, stream).is_err());
+            let hosted = route.replace("oss-20b", "5.4");
+            assert_eq!(
+                ep.request(&off, &hosted, stream)
+                    .unwrap()
+                    .body
+                    .pointer(path)
+                    .unwrap(),
+                "none"
+            );
+        }
+    }
+}

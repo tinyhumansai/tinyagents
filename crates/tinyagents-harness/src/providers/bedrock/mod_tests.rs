@@ -237,3 +237,100 @@ fn streamed_tool_arguments_keep_their_id_and_usage() {
     assert_eq!(complete.tool_calls()[0].id, "abc");
     assert_eq!(complete.usage.unwrap().total_tokens, 7);
 }
+
+#[test]
+fn mantle_overrides_route_both_families_on_either_client() {
+    for client in [BedrockModel::mantle, BedrockModel::mantle_openai] {
+        let model = client("us-east-1", "chat/openai.gpt-5.4").unwrap();
+        let ep = Endpoint::parse(&model.base).unwrap();
+        for (api, suffix) in [("chat", "chat/completions"), ("responses", "responses")] {
+            for (id, base) in [
+                ("openai.gpt-5.4", "openai/v1"),
+                ("openai.gpt-oss-20b", "v1"),
+                ("openai.gpt-5.4", "openai/v1"),
+            ] {
+                for stream in [false, true] {
+                    let input = ModelRequest::default().with_model(format!("{api}/{id}"));
+                    let wire = ep.request(&input, &model.model, stream).unwrap();
+                    assert_eq!(
+                        wire.url,
+                        format!("https://bedrock-mantle.us-east-1.api.aws/{base}/{suffix}")
+                    );
+                    assert_eq!(wire.body["model"], id);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn invoke_requires_a_known_model_family_even_for_arns() {
+    for resource in [
+        "foundation-model/meta.llama3-8b-instruct-v1:0",
+        "application-inference-profile/abc123",
+        "application-inference-profile/anthropic.claude-3",
+    ] {
+        let arn = format!("arn:aws:bedrock:us-east-1:123456789012:{resource}");
+        assert!(BedrockModel::runtime("us-east-1", &format!("invoke/{arn}")).is_err());
+        assert!(BedrockModel::runtime("us-east-1", &format!("converse/{arn}")).is_ok());
+    }
+    for (resource, field) in [
+        (
+            "inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+            "anthropic_version",
+        ),
+        ("foundation-model/amazon.nova-lite-v1:0", "schemaVersion"),
+    ] {
+        let model = format!("invoke/arn:aws:bedrock:us-east-1:123456789012:{resource}");
+        let wire = Endpoint::parse(RUNTIME)
+            .unwrap()
+            .prepare(json!({"model":model}))
+            .unwrap();
+        assert!(wire.body[field].is_string());
+        assert!(wire.url.contains("%2F"));
+    }
+}
+
+#[test]
+fn tool_media_and_blank_results_keep_their_call_ids() {
+    use tinyinference_llm::{ContentBlock, message::ImageRef};
+    let ep = Endpoint::parse(RUNTIME).unwrap();
+    let url = "data:image/png;base64,YWJj";
+    for with_text in [true, false] {
+        let mut tool = Message::tool("c", "marker");
+        let Message::Tool(t) = &mut tool else {
+            unreachable!()
+        };
+        if !with_text {
+            t.content.clear();
+        }
+        t.content.push(ContentBlock::Image(ImageRef {
+            url: url.into(),
+            mime_type: Some("image/png".into()),
+        }));
+        let req = ModelRequest::new(vec![tool]);
+        let wire = ep
+            .request(&req, "responses/us.openai.gpt-5.4", true)
+            .unwrap();
+        let item = &wire.body["input"][0];
+        assert_eq!(item["call_id"], "c");
+        assert_eq!(item["output"][usize::from(with_text)]["image_url"], url);
+        if with_text {
+            assert_eq!(item["output"][0]["text"], "marker");
+        }
+    }
+    for blank in ["", " \n"] {
+        let wire=ep.prepare(json!({"model":"converse/us.amazon.nova-lite-v1:0","messages":[
+            {"role":"assistant","content":blank,"tool_calls":[{"id":"c","function":{"name":"lookup","arguments":"{}"}}]},
+            {"role":"tool","tool_call_id":"c","content":blank}
+        ]})).unwrap();
+        assert_eq!(
+            wire.body["messages"][0]["content"],
+            json!([{"toolUse":{"toolUseId":"c","name":"lookup","input":{}}}])
+        );
+        assert_eq!(
+            wire.body["messages"][1]["content"][0]["toolResult"],
+            json!({"toolUseId":"c","content":[{"text":"(no output)"}]})
+        );
+    }
+}

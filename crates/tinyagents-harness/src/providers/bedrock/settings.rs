@@ -38,6 +38,52 @@ impl Request {
             _ => ("top_p", "stop_sequences"),
         };
         let mut settings = Map::new();
+        if let Some(reasoning) = input.reasoning.as_ref().filter(|r| !r.is_empty()) {
+            let effort = reasoning.effort.map(|e| e.as_str());
+            let unsupported = || {
+                Error::Unsupported(format!(
+                    "Unsupported reasoning settings for Bedrock {:?} model {}",
+                    self.api, self.model
+                ))
+            };
+            match self.api {
+                Api::Chat | Api::Responses => {
+                    if let Some(e) = effort {
+                        if self.model.contains("openai.gpt-oss-")
+                            && !matches!(e, "low" | "medium" | "high")
+                        {
+                            return Err(unsupported());
+                        }
+                    } else if reasoning.budget_tokens.is_some() {
+                        return Err(unsupported());
+                    }
+                    if self.api == Api::Chat {
+                        if reasoning.summary.is_some() {
+                            return Err(unsupported());
+                        }
+                        settings.insert("reasoning_effort".into(), json!(effort));
+                    } else {
+                        let mut config = json!({});
+                        if let Some(e) = effort {
+                            config["effort"] = json!(e);
+                        }
+                        if let Some(summary) = &reasoning.summary {
+                            config["summary"] = json!(summary);
+                        }
+                        settings.insert("reasoning".into(), config);
+                    }
+                }
+                Api::Messages | Api::Invoke if !nested && reasoning.summary.is_none() => {
+                    let thinking = match (effort, reasoning.budget_tokens) {
+                        (Some("none"), None) => json!({"type":"disabled"}),
+                        (None, Some(n)) => json!({"type":"enabled","budget_tokens":n}),
+                        _ => return Err(unsupported()),
+                    };
+                    settings.insert("thinking".into(), thinking);
+                }
+                _ => return Err(unsupported()),
+            }
+        }
         if let Some(value) = input.temperature {
             settings.insert("temperature".into(), json!(value));
         }

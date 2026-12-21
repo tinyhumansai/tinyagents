@@ -49,10 +49,14 @@ The examples below use `us-east-1`.
 
 For image input on Chat Completions or Responses, try `us.openai.gpt-5.4` on Runtime or `openai.gpt-5.4` on Mantle. Keep the API prefix in the model field. Mantle automatically uses `/openai/v1` for hosted GPT-5 and GPT-6 models. GPT-OSS uses `/v1` on Mantle and accepts text only.
 
-Invoke uses Claude or Nova chat payloads. Choose Converse for other
+On either Mantle constructor, each model override selects the path again.
+Invoke requires a recognizable Claude or Nova model ID, foundation model
+ARN or system profile ARN. Choose Converse for opaque profiles and other
 supported Runtime model families. The model itself must support any tools
 and image input you use. Supply images as inline base64 data URIs.
 Responses uses `store=false` and the caller supplies conversation history.
+Responses tool output preserves inline images in ordered content arrays.
+Converse omits blank assistant text and sends `(no output)` for a blank tool result.
 An opaque application inference profile defaults to text input. If it points
 to a vision model, use `BedrockModel::runtime(region, profile)?.with_image_input(true)`
 so the harness retains image blocks during handoff.
@@ -64,6 +68,11 @@ signing a regular or streamed request. It preserves explicit temperatures
 (including zero), `top_p` and stop sequences in the selected protocol.
 Responses rejects stop sequences and output caps below 16. The adapter never
 increases a caller's token limit. Only Chat accepts a seed.
+
+Use `with_reasoning_effort` for Chat and Responses. GPT-OSS accepts low,
+medium and high. Responses also accepts a typed reasoning summary.
+Claude Messages and Invoke accept a standalone thinking budget or disabled
+reasoning. Unsupported requests and duplicate raw options fail locally.
 
 For JSON object mode use GPT-OSS Chat, GPT-OSS Responses on Mantle, or GPT-5.4
 Responses. Named JSON schemas use the same routes, GPT-OSS Converse, or

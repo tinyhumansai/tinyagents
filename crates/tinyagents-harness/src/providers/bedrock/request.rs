@@ -67,7 +67,7 @@ impl<'a> Endpoint<'a> {
         } else {
             format!("https://bedrock-runtime.{}.amazonaws.com", self.region)
         };
-        // Select the inference path before signing. GPT-OSS retains the configured base.
+        // Re-evaluate both families when a per-call override switches models.
         let openai_url = |operation: &str| {
             let hosted = model.strip_prefix("openai.gpt-").is_some_and(|family| {
                 matches!(
@@ -77,6 +77,8 @@ impl<'a> Endpoint<'a> {
             });
             if self.mantle && hosted {
                 format!("{root}/openai/v1/{operation}")
+            } else if self.mantle && model.starts_with("openai.gpt-oss-") {
+                format!("{root}/v1/{operation}")
             } else {
                 format!("{}/{operation}", self.base)
             }
@@ -124,8 +126,9 @@ impl<'a> Endpoint<'a> {
                     return Err("InvokeModel and Converse require Bedrock Runtime.".into());
                 }
                 let native = api == Api::Invoke;
-                let nova = model.contains("amazon.nova-");
-                if native && !nova && !model.contains("anthropic.") && !model.starts_with("arn:") {
+                let family = invoke_family(&model);
+                let nova = family.starts_with("amazon.nova-");
+                if native && !nova && !family.starts_with("anthropic.claude-") {
                     return Err(
                         "Use invoke/ with Claude or Nova, or choose converse/ for another family."
                             .into(),
@@ -160,6 +163,23 @@ impl<'a> Endpoint<'a> {
             body,
             stream,
         })
+    }
+}
+
+// Only foundation models and system profiles carry a trustworthy family in
+// the resource ID. An application profile's name can contain arbitrary text.
+fn invoke_family(model: &str) -> &str {
+    let id = if model.starts_with("arn:") {
+        match model.splitn(6, ':').nth(5).and_then(|r| r.split_once('/')) {
+            Some(("foundation-model" | "inference-profile", id)) => id,
+            _ => return "",
+        }
+    } else {
+        model
+    };
+    match id.split_once('.') {
+        Some(("us" | "global" | "apac" | "eu" | "au" | "jp" | "ca" | "in", model)) => model,
+        _ => id,
     }
 }
 
@@ -230,7 +250,13 @@ fn messages(chat: &Value, converse: bool) -> Result<Value, String> {
         }
         let mut content = if role == "tool" {
             let id = &message["tool_call_id"];
-            let parts = blocks(&message["content"], converse)?;
+            let mut parts = blocks(&message["content"], converse)?;
+            if converse {
+                parts.retain(|p| !p["text"].as_str().is_some_and(|s| s.trim().is_empty()));
+                if parts.is_empty() {
+                    parts.push(json!({"text":"(no output)"}));
+                }
+            }
             vec![if converse {
                 json!({"toolResult":{"toolUseId":id, "content":parts}})
             } else {
@@ -239,6 +265,9 @@ fn messages(chat: &Value, converse: bool) -> Result<Value, String> {
         } else {
             blocks(&message["content"], converse)?
         };
+        if converse && role == "assistant" {
+            content.retain(|p| !p["text"].as_str().is_some_and(|s| s.trim().is_empty()));
+        }
         for call in list(&message["tool_calls"]) {
             let id = &call["id"];
             let name = &call["function"]["name"];
@@ -316,12 +345,8 @@ fn responses(chat: &Value) -> Result<Value, String> {
     let mut input = Vec::new();
     for m in list(&chat["messages"]) {
         let role = &m["role"];
-        if role == "tool" {
-            input.push(json!({"type":"function_call_output","call_id":m["tool_call_id"],"output":text_of(&m["content"])}));
-            continue;
-        }
         let content = &m["content"];
-        if !content.is_null() && content != "" {
+        if role == "tool" || (!content.is_null() && content != "") {
             let parts = if content.is_array() {
                 Value::Array(
                     list(content)
@@ -340,7 +365,11 @@ fn responses(chat: &Value) -> Result<Value, String> {
             } else {
                 content.clone()
             };
-            input.push(json!({"role":role,"content":parts}));
+            if role == "tool" {
+                input.push(json!({"type":"function_call_output","call_id":m["tool_call_id"],"output":parts}));
+            } else {
+                input.push(json!({"role":role,"content":parts}));
+            }
         }
         for call in list(&m["tool_calls"]) {
             input.push(json!({"type":"function_call","call_id":call["id"],"name":call["function"]["name"],"arguments":call["function"]["arguments"]}));
