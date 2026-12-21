@@ -2,7 +2,7 @@
 use aws_smithy_eventstream::frame::MessageFrameDecoder;
 use bytes::BytesMut;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use tinyinference_llm::model::ModelProfile;
 
 /// A region-bound Bedrock model. Credentials stay outside serializable model requests.
@@ -44,9 +44,13 @@ pub(super) struct Answer {
     pub(super) prefix: Option<String>,
 }
 
+#[derive(Default)]
 pub(super) struct ToolBlock {
-    pub(super) slot: usize,
-    pub(super) has_arguments: bool,
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) fragments: String,
+    pub(super) input: Option<Value>,
+    pub(super) closed: bool,
 }
 
 pub(super) struct Stream {
@@ -55,8 +59,8 @@ pub(super) struct Stream {
     pub(super) pending: BytesMut,
     pub(super) frames: MessageFrameDecoder,
     pub(super) answer: Answer,
-    pub(super) tools: HashMap<u64, ToolBlock>,
-    pub(super) has_tools: bool,
+    pub(super) tools: BTreeMap<u64, ToolBlock>,
+    pub(super) data: String,
     pub(super) counts: Value,
     pub(super) reason: Option<String>,
     pub(super) ended: bool,

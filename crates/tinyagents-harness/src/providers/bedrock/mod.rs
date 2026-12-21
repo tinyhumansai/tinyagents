@@ -1,5 +1,6 @@
 //! Amazon Bedrock adapters for the provider-neutral ChatModel interface.
 //! See the module README for region, model and authentication examples.
+mod calls;
 mod convert;
 mod reply;
 mod request;

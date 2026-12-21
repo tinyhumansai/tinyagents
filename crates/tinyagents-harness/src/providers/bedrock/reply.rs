@@ -1,26 +1,24 @@
 //! Present AWS event frames and SSE as the app's Chat Completions stream.
 //! Errors and truncated replies stop the turn before a tool can run.
-use super::types::{Answer, Api, Request, Stream, ToolBlock};
+use super::calls;
+use super::types::{Answer, Api, Request, Stream};
 use aws_smithy_eventstream::frame::{DecodedFrame, MessageFrameDecoder};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::BytesMut;
 use serde_json::{Value, json};
-use std::collections::HashMap;
 
 const MAX_SSE_LINE: usize = 1024 * 1024;
 
 fn finish(reason: &str, tools: bool) -> Result<&'static str, String> {
-    Ok(match reason {
-        "malformed_model_output" | "malformed_tool_use" => {
-            return Err(format!("Bedrock rejected the output: {reason}"));
-        }
-        "max_tokens" | "max_output_tokens" | "length" | "model_context_window_exceeded" => "length",
-        "content_filtered" | "content_filter" | "guardrail_intervened" | "refusal" => {
-            "content_filter"
-        }
-        _ if tools => "tool_calls",
-        _ => "stop",
-    })
+    match (reason, tools) {
+        ("tool_use" | "tool_calls" | "completed", true) => Ok("tool_calls"),
+        ("end_turn" | "stop" | "stop_sequence" | "completed", false) => Ok("stop"),
+        (
+            "max_tokens" | "max_output_tokens" | "length" | "model_context_window_exceeded",
+            false,
+        ) => Ok("length"),
+        _ => Err(format!("Unexpected Bedrock stop reason: {reason}")),
+    }
 }
 
 fn tool(id: &Value, name: &Value, args: String) -> Value {
@@ -39,11 +37,10 @@ fn error(v: &Value) -> String {
 
 fn responses_stop(v: &Value) -> Result<&str, String> {
     match v["status"].as_str() {
-        Some("completed") => Ok("stop"),
-        Some("incomplete") => Ok(v
-            .pointer("/incomplete_details/reason")
-            .and_then(Value::as_str)
-            .unwrap_or("length")),
+        Some("completed") => Ok("completed"),
+        Some("incomplete") if v["incomplete_details"]["reason"] == "max_output_tokens" => {
+            Ok("length")
+        }
         _ => Err(error(v)),
     }
 }
@@ -60,20 +57,19 @@ impl Answer {
             return piece.to_string();
         };
         buffer.push_str(piece);
-        let start = buffer.trim_start();
-        if "<reasoning>".starts_with(start) {
-            return String::new();
-        }
-        let text = if start.starts_with("<reasoning>") {
-            let Some((_, answer)) = start.split_once("</reasoning>") else {
+        loop {
+            let start = buffer.trim_start();
+            if "<reasoning>".starts_with(start) {
+                return String::new();
+            }
+            if !start.starts_with("<reasoning>") {
+                return self.prefix.take().unwrap_or_default();
+            }
+            let Some((_, rest)) = start.split_once("</reasoning>") else {
                 return String::new();
             };
-            answer.trim_start().to_owned()
-        } else {
-            std::mem::take(buffer)
-        };
-        self.prefix = None;
-        text
+            *buffer = rest.trim_start().to_owned();
+        }
     }
 
     fn end(&mut self) -> String {
@@ -95,6 +91,31 @@ pub(super) fn completion(req: &Request, raw: &[u8]) -> Result<Value, String> {
             *content = answer.push(content);
             content.push_str(&answer.end());
         }
+        let choice = &v["choices"][0];
+        let msg = &choice["message"];
+        if !msg["refusal"].is_null() {
+            return Err("Bedrock refused the response.".into());
+        }
+        if !msg.is_object() || (!msg["content"].is_null() && !msg["content"].is_string()) {
+            return Err("Invalid Chat message.".into());
+        }
+        let tools = &msg["tool_calls"];
+        let batch = if tools.is_null() {
+            &[][..]
+        } else {
+            tools
+                .as_array()
+                .ok_or("Invalid Chat tool calls.")?
+                .as_slice()
+        };
+        calls::validate(batch)?;
+        let reason = finish(
+            choice["finish_reason"]
+                .as_str()
+                .ok_or("Missing Chat finish reason.")?,
+            !batch.is_empty(),
+        )?;
+        v["choices"][0]["finish_reason"] = json!(reason);
         return Ok(v);
     }
     let (parts, stop) = if req.api == Api::Responses {
@@ -117,8 +138,8 @@ pub(super) fn completion(req: &Request, raw: &[u8]) -> Result<Value, String> {
     let mut text = String::new();
     let mut calls = Vec::new();
     for part in parts.as_array().ok_or("Missing Bedrock output.")? {
-        if let Some(t) = part["text"].as_str() {
-            text.push_str(t);
+        if part.get("text").is_some() || part["type"] == "text" {
+            text.push_str(part["text"].as_str().ok_or("Invalid Bedrock text block.")?);
         } else if let Some(call) = part.get("toolUse") {
             calls.push(tool(
                 &call["toolUseId"],
@@ -131,16 +152,31 @@ pub(super) fn completion(req: &Request, raw: &[u8]) -> Result<Value, String> {
             calls.push(tool(
                 &part["call_id"],
                 &part["name"],
-                part["arguments"].as_str().unwrap_or("{}").into(),
+                part["arguments"]
+                    .as_str()
+                    .ok_or("Invalid Responses arguments.")?
+                    .into(),
             ));
         } else if part["type"] == "message" {
-            for block in part["content"].as_array().into_iter().flatten() {
-                if let Some(t) = block["text"].as_str().or_else(|| block["refusal"].as_str()) {
-                    text.push_str(t);
+            for block in part["content"]
+                .as_array()
+                .ok_or("Invalid Responses message.")?
+            {
+                if block.get("refusal").is_some() {
+                    return Err("Bedrock refused the response.".into());
                 }
+                text.push_str(block["text"].as_str().ok_or("Invalid Responses text.")?);
             }
+        } else if part.get("reasoningContent").is_none()
+            && !matches!(
+                part["type"].as_str(),
+                Some("reasoning" | "thinking" | "redacted_thinking")
+            )
+        {
+            return Err("Unsupported Bedrock output block.".into());
         }
     }
+    calls::validate(&calls)?;
     let reason = finish(stop, !calls.is_empty())?;
     let mut message = json!({"role":"assistant","content":text});
     if !calls.is_empty() {
@@ -160,8 +196,8 @@ impl Stream {
             pending: BytesMut::new(),
             frames: MessageFrameDecoder::new(),
             answer: Answer::new(&req.model),
-            tools: HashMap::new(),
-            has_tools: false,
+            tools: Default::default(),
+            data: String::new(),
             counts: json!({}),
             reason: None,
             ended: false,
@@ -230,15 +266,24 @@ impl Stream {
                 let line = self.pending.split();
                 let line = std::str::from_utf8(&line)
                     .map_err(|e| e.to_string())?
-                    .trim();
-                let Some(data) = line.strip_prefix("data:").map(str::trim) else {
-                    continue;
-                };
-                if data == "[DONE]" {
-                    self.ended = true;
-                } else if !data.is_empty() {
-                    let event = serde_json::from_str(data).map_err(|e| e.to_string())?;
-                    self.event("", &event, &mut out)?;
+                    .trim_end_matches('\r');
+                if let Some(data) = line.strip_prefix("data:") {
+                    let data = data.strip_prefix(' ').unwrap_or(data);
+                    if self.data.len() + data.len() + 1 > MAX_SSE_LINE {
+                        return Err("Bedrock SSE event exceeds 1 MiB.".into());
+                    }
+                    self.data.push_str(data);
+                    self.data.push('\n');
+                } else if line.is_empty() && !self.data.is_empty() {
+                    let data = std::mem::take(&mut self.data);
+                    if data.trim() == "[DONE]" {
+                        if self.api == Api::Chat {
+                            self.ended = true;
+                        }
+                    } else {
+                        let event = serde_json::from_str(&data).map_err(|e| e.to_string())?;
+                        self.event("", &event, &mut out)?;
+                    }
                 }
             }
         }
@@ -259,6 +304,9 @@ impl Stream {
         if !e["error"].is_null() || kind == "error" || kind == "response.failed" {
             return Err(error(e));
         }
+        if self.ended && kind != "metadata" {
+            return Err("Unexpected data after Bedrock completion.".into());
+        }
         for u in [&e["usage"], &e["message"]["usage"], &e["response"]["usage"]] {
             if let (Some(dst), Some(src)) = (self.counts.as_object_mut(), u.as_object()) {
                 dst.extend(src.clone());
@@ -269,13 +317,24 @@ impl Stream {
                 return Ok(());
             };
             let mut delta = choice["delta"].clone();
-            if let Some(t) = delta["content"].as_str() {
+            if self.reason.is_some() {
+                return Err("Chat data after finish.".into());
+            }
+            if !delta["content"].is_null() {
+                let t = delta["content"]
+                    .as_str()
+                    .ok_or("Invalid Chat text delta.")?;
                 delta["content"] = json!(self.answer.push(t));
             }
-            self.has_tools |= delta["tool_calls"].is_array();
+            if !delta["tool_calls"].is_null() {
+                self.chat_calls(&delta["tool_calls"])?;
+                delta.as_object_mut().unwrap().remove("tool_calls");
+            }
+            if !delta["refusal"].is_null() {
+                return Err("Bedrock refused the response.".into());
+            }
             if let Some(reason) = choice["finish_reason"].as_str() {
                 self.reason = Some(reason.into());
-                self.ended = true;
             }
             if !delta.is_null() {
                 self.emit(delta, None, out);
@@ -283,79 +342,28 @@ impl Stream {
             return Ok(());
         }
 
-        let index = ["index", "contentBlockIndex", "output_index"]
-            .iter()
-            .find_map(|k| e[*k].as_u64())
-            .unwrap_or(0);
         let delta = &e["delta"];
         let text = match kind {
-            "response.output_text.delta" | "response.refusal.delta" => delta.as_str(),
-            "content_block_delta" | "contentBlockDelta" => delta["text"].as_str(),
+            "response.refusal.delta" => return Err("Bedrock refused the response.".into()),
+            "response.output_text.delta" => Some(delta),
+            "content_block_delta" | "contentBlockDelta"
+                if delta.get("text").is_some() || delta["type"] == "text_delta" =>
+            {
+                Some(&delta["text"])
+            }
             _ => None,
         };
-        if let Some(text) = text {
+        if let Some(piece) = text {
+            let text = piece.as_str().ok_or("Invalid Bedrock text delta.")?;
             self.emit(json!({"content":text}), None, out);
         }
-        let begin = match kind {
-            "content_block_start" if e["content_block"]["type"] == "tool_use" => {
-                Some((&e["content_block"], "id"))
-            }
-            "contentBlockStart" if e["start"]["toolUse"].is_object() => {
-                Some((&e["start"]["toolUse"], "toolUseId"))
-            }
-            "response.output_item.added" if e["item"]["type"] == "function_call" => {
-                Some((&e["item"], "call_id"))
-            }
-            _ => None,
-        };
-        if let Some((call, field)) = begin {
-            self.has_tools = true;
-            let slot = self.tools.len();
-            self.tools.insert(
-                index,
-                ToolBlock {
-                    slot,
-                    has_arguments: false,
-                },
-            );
-            let mut tc = tool(&call[field], &call["name"], String::new());
-            tc["index"] = json!(slot);
-            self.emit(json!({"tool_calls":[tc]}), None, out);
-        }
-        let args = match kind {
-            "response.function_call_arguments.delta" => delta.as_str(),
-            "contentBlockDelta" => delta["toolUse"]["input"].as_str(),
-            "content_block_delta" => delta["partial_json"].as_str(),
-            _ => None,
-        };
-        let closing = matches!(kind, "content_block_stop" | "contentBlockStop");
-        let args = if closing
-            && self
-                .tools
-                .get(&index)
-                .is_some_and(|block| !block.has_arguments)
-        {
-            Some("{}")
-        } else {
-            args
-        };
-        if let Some(piece) = args {
-            let block = self
-                .tools
-                .get_mut(&index)
-                .ok_or("Arguments arrived before a tool name.")?;
-            block.has_arguments |= !piece.is_empty();
-            let slot = block.slot;
-            self.emit(
-                json!({"tool_calls":[{"index":slot,"function":{"arguments":piece}}]}),
-                None,
-                out,
-            );
-        }
+        self.tool_event(kind, e)?;
         match kind {
-            "message_delta" => self.reason = delta["stop_reason"].as_str().map(String::from),
-            "message_stop" => self.ended = true,
-            "messageStop" => {
+            "message_delta" if matches!(self.api, Api::Messages | Api::Invoke) => {
+                self.reason = delta["stop_reason"].as_str().map(String::from)
+            }
+            "message_stop" if matches!(self.api, Api::Messages | Api::Invoke) => self.ended = true,
+            "messageStop" if matches!(self.api, Api::Converse | Api::Invoke) => {
                 let reason = e["stopReason"]
                     .as_str()
                     .ok_or("Missing Converse stop reason.")?;
@@ -365,7 +373,10 @@ impl Stream {
             "metadata" if self.api == Api::Converse => {
                 self.metadata_received = self.ended && e["usage"].is_object();
             }
-            "response.completed" | "response.incomplete" => {
+            "response.completed" | "response.incomplete" if self.api == Api::Responses => {
+                if kind == "response.incomplete" && e["response"]["status"] != "incomplete" {
+                    return Err("Inconsistent Responses status.".into());
+                }
                 self.reason = Some(responses_stop(&e["response"])?.into());
                 self.ended = true;
             }
@@ -375,10 +386,15 @@ impl Stream {
     }
 
     pub fn end(&mut self) -> Result<Vec<Value>, String> {
-        if !self.ended {
+        if !self.ended || !self.data.is_empty() || !self.pending.is_empty() {
             return Err("Bedrock reply ended before the final event.".into());
         }
-        let reason = finish(self.reason.as_deref().unwrap_or("stop"), self.has_tools)?;
+        let reason = finish(
+            self.reason
+                .as_deref()
+                .ok_or("Missing Bedrock finish reason.")?,
+            !self.tools.is_empty(),
+        )?;
         if self.api == Api::Converse && !self.metadata_received {
             return Err("ConverseStream ended before usage metadata.".into());
         }
@@ -386,6 +402,10 @@ impl Stream {
         let tail = self.answer.end();
         if !tail.is_empty() {
             self.emit(json!({"content":tail}), None, &mut out);
+        }
+        let calls = self.validated_calls()?;
+        if !calls.is_empty() {
+            self.emit(json!({"tool_calls":calls}), None, &mut out);
         }
         self.emit(json!({}), Some(reason), &mut out);
         Ok(out)
@@ -395,3 +415,7 @@ impl Stream {
 #[cfg(test)]
 #[path = "reply_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "reply_safety_tests.rs"]
+mod safety_tests;

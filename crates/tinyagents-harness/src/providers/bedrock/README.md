@@ -106,12 +106,16 @@ apply to both regular and streamed requests.
 - `request.rs` selects a regional endpoint and translates the request.
   `sign.rs` signs the final body or supplies the API key. Neither key
   nor AWS credentials are serialized into a model request.
-- `reply.rs` decodes AWS event frames and SSE incrementally. The adapter
-  emits `MessageDelta`, `ToolCallDelta` and `UsageDelta` as data arrives.
-  A complete reply finishes with `Completed`. A truncated stream returns
-  `Failed` so a partial tool call cannot be mistaken for a complete one.
-  ConverseStream requires a stop event followed by usage metadata. Malformed
-  model output and tool use fail the turn. SSE lines are limited to 1 MiB.
+- `reply.rs` decodes AWS frames and multiline SSE incrementally. Text
+  streams immediately. GPT-OSS leading reasoning blocks stay private.
+  Each SSE line and event is limited to 1 MiB. Chat requires a finish
+  reason and `[DONE]`. Messages requires a reason and `message_stop`.
+  ConverseStream requires a stop followed by usage metadata.
+- `calls.rs` buffers tool input by block index. The adapter emits one
+  complete `ToolCallDelta` per call in index order after validating the
+  whole batch and terminal outcome. Duplicate IDs, malformed arguments,
+  filtering, intervention or a truncated batch fail the turn before
+  execution. Tool permissions and schema checks remain with the harness.
 - Usage includes cache reads and writes in the input total exactly once.
   For example, 100 uncached input tokens, 60 cache reads, 9 cache writes
   and 20 output tokens give 169 input tokens and 189 total tokens. The

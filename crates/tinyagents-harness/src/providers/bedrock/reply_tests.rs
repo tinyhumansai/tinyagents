@@ -1,5 +1,6 @@
 use super::super::{Endpoint, StreamAccumulator, convert};
 use super::*;
+use std::collections::HashMap;
 use tinyinference_llm::ModelResponse;
 
 fn request(model: &str) -> Request {
@@ -85,6 +86,7 @@ fn regular_and_streamed_usage_keep_cache_and_reasoning_details() {
                 stream
                     .event("", &json!({"usage":usage}), &mut events)
                     .unwrap();
+                stream.feed(b"data: [DONE]\n\n").unwrap();
             }
             Api::Responses => stream
                 .event(
@@ -98,6 +100,13 @@ fn regular_and_streamed_usage_keep_cache_and_reasoning_details() {
                     .event(
                         "message_start",
                         &json!({"message":{"usage":usage}}),
+                        &mut events,
+                    )
+                    .unwrap();
+                stream
+                    .event(
+                        "message_delta",
+                        &json!({"delta":{"stop_reason":"end_turn"}}),
                         &mut events,
                     )
                     .unwrap();
@@ -159,11 +168,7 @@ fn tool_arguments_default_only_when_an_empty_block_closes() {
         stream
             .event("content_block_start", &start, &mut events)
             .unwrap();
-        let opening = events.last().unwrap();
-        assert_eq!(
-            opening["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"],
-            ""
-        );
+        assert!(events.is_empty());
         for piece in pieces {
             let delta = json!({"index":index, "delta":{"partial_json":piece}});
             stream
@@ -174,6 +179,14 @@ fn tool_arguments_default_only_when_an_empty_block_closes() {
             .event("content_block_stop", &json!({"index":index}), &mut events)
             .unwrap();
     }
+    assert!(events.is_empty());
+    stream
+        .event(
+            "message_delta",
+            &json!({"delta":{"stop_reason":"tool_use"}}),
+            &mut events,
+        )
+        .unwrap();
     stream
         .event("message_stop", &json!({}), &mut events)
         .unwrap();
@@ -252,11 +265,11 @@ fn flush_ambiguous_prefixes_but_never_unclosed_reasoning() {
         ("<reasoning>", ""),
         ("<reasoning>private", ""),
     ] {
-        let raw = json!({"choices":[{"message":{"content":text}}]});
+        let raw = json!({"choices":[{"message":{"content":text},"finish_reason":"stop"}]});
         let regular = completion(&req, raw.to_string().as_bytes()).unwrap();
         assert_eq!(convert::complete(&regular).unwrap().text(), expected);
         let mut stream = Stream::new(&req);
-        let event = json!({"choices":[{"delta":{"content":text}}]});
+        let event = json!({"choices":[{"delta":{"content":text},"finish_reason":"stop"}]});
         let mut events = stream
             .feed(format!("data: {event}\n\ndata: [DONE]\n\n").as_bytes())
             .unwrap();

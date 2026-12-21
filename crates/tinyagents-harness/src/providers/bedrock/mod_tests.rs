@@ -191,7 +191,9 @@ fn runtime_reasoning_tags_cross_stream_boundaries() {
         let e = json!({"choices":[{"delta":{"content":piece}}]});
         result.extend(stream.feed(format!("data: {e}\n\n").as_bytes()).unwrap());
     }
-    stream.feed(b"data: [DONE]\n\n").unwrap();
+    stream
+        .feed(b"data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+        .unwrap();
     result.extend(stream.end().unwrap());
     let body = json!(result).to_string();
     assert!(body.contains("answer") && !body.contains("fixture"));
