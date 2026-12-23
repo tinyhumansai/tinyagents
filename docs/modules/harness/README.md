@@ -1,5 +1,36 @@
 # Harness Module Specification
 
+The optional [Bedrock provider](../../../crates/tinyagents-harness/src/providers/bedrock/README.md)
+implements `ChatModel<State>`. It checks the process network policy and charges
+the physical request through the harness budget hook. The same stream
+accumulator folds text and indexed tool arguments into the final response.
+Bedrock streams text immediately and releases complete tool deltas only
+after checking the terminal outcome, IDs and JSON objects for every call.
+An interrupted tool batch fails as a unit, including earlier complete calls.
+Mantle GPT-OSS Chat can end with usage after a finish reason. A transport
+terminator alone never completes a Chat reply.
+On Mantle, the model ID selects the Chat Completions and Responses path
+before the client signs or authenticates the request.
+Per-call overrides select the Mantle path on either constructor.
+Use Converse for opaque profile ARNs. Invoke requires a known Claude or
+Nova family. Responses preserves tool images and Converse supplies a
+nonblank placeholder for empty tool results.
+Bedrock replays system patches before dispatch. For an opaque vision profile
+ARN, call `with_image_input(true)` to preserve inline images during handoff.
+Both call paths validate [generation settings](../../../crates/tinyagents-harness/src/providers/bedrock/README.md#generation-settings)
+before signing. Unsupported output modes and conflicting provider options
+fail locally without consuming a physical attempt.
+Chat and Responses translate the harness reasoning effort for each request.
+Claude Messages and Invoke reject active thinking when the request offers
+tools, returns tool results or sets sampling controls.
+Preserve complete assistant messages when saving history. Bedrock keeps
+signed Converse blocks and stateless Responses reasoning in provider
+extensions scoped to the original model, regional service and operation.
+Regular replies and stream completions report the full prompt size. The
+adapter adds separate cache reads and writes to native input counts and
+keeps the inclusive input counts from Chat and Responses. Cache and
+reasoning details remain available for pricing.
+
 Hosts that expose a conversation-level reasoning choice can keep it in a
 caller-owned `ThreadReasoningStore`, keyed by `ThreadId`. At the beginning of a
 turn, call `reasoning_for_turn` once and place the returned config in that

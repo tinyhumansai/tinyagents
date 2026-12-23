@@ -44,6 +44,7 @@ sqlite = []
 tools = ["tinyagents-harness-tools/todos", "tinyagents-harness-tools/goals", "tinyagents-harness-tools/skills"]
 subagents = ["tinyagents-harness-tools/subagents"]
 multimodal = ["tinyagents-harness/multimodal"]
+bedrock = ["tinyagents-harness/bedrock"]
 claude-code = ["tinyagents-harness/claude-code"]
 langfuse = ["tinyagents-harness/langfuse"]
 tracing = [
@@ -54,6 +55,11 @@ tracing = [
 
 [lints.rust]
 unused_imports = "allow"
+
+[[test]]
+name = "live_bedrock"
+path = "tests/live_bedrock.rs"
+required-features = ["bedrock"]
 
 [[test]]
 name = "live_subagents"

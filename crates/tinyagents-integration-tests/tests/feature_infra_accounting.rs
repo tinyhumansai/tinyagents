@@ -103,7 +103,7 @@ fn pricing() -> ModelPricing {
 
 #[test]
 fn estimate_cost_prices_only_non_cached_non_reasoning_remainder() {
-    // 100 input tokens, 20 of which were cache reads → 80 billed at 2.0 = 160.
+    // 100 input tokens include 20 cache reads and 4 writes → 76 billed at 2.0.
     // 50 output tokens, 10 of which were reasoning → 40 billed at 4.0 = 160.
     // cache: 20 read * 0.5 + 4 creation * 1.0 = 14.
     // reasoning: 10 * 6.0 = 60.
@@ -118,11 +118,11 @@ fn estimate_cost_prices_only_non_cached_non_reasoning_remainder() {
     };
     let totals = estimate_cost(&pricing(), &usage);
 
-    assert_eq!(totals.input_cost, 160.0);
+    assert_eq!(totals.input_cost, 152.0);
     assert_eq!(totals.output_cost, 160.0);
     assert_eq!(totals.cache_cost, 14.0);
     assert_eq!(totals.reasoning_cost, 60.0);
-    assert_eq!(totals.total_cost, 160.0 + 160.0 + 14.0 + 60.0);
+    assert_eq!(totals.total_cost, 152.0 + 160.0 + 14.0 + 60.0);
 }
 
 #[test]

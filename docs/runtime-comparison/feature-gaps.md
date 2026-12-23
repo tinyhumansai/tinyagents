@@ -63,6 +63,10 @@ graph execution, graph streams, graph checkpointing, or graph task policies.
 
 ## F. Models and providers
 
+The optional harness [Bedrock adapter](../../crates/tinyagents-harness/src/providers/bedrock/README.md)
+now covers the Bedrock part of F4, including native Runtime APIs and Mantle.
+The other providers and generalized OAuth flows remain separate work.
+
 | # | Gap | Who has it | Source | Existing seam | Layer | Value | Status |
 |---|---|---|---|---|---|---|---|
 | F1 | `ModelProfile` as behaviour: `json_schema_transformer`, `default_structured_output_mode`, `prompted_output_template`, `thinking_tags` parsing, per-API compat matrix (~30 flags), `thinking_level_map` | PA, pi | PA §3.6, pi §4.8 | `ModelProfile` + `CapabilitySet` (capability data), `SchemaPreparation`, `ReasoningConfig` | RT tinyinference | 2 | shipped |

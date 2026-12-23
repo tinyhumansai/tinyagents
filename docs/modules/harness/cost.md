@@ -79,6 +79,14 @@ the tier-selection and fallback tests, and
 `crates/tinyagents-registry/src/bin/catalog_gen.rs` for how the generator
 maps `models.dev`'s `cost.tiers` shape into `PriceTier`s.
 
+Tier selection uses the full input count. For a prompt with 169 input
+tokens, 60 cache reads and 9 cache writes, `estimate_cost` bills 100 tokens
+at the standard input rate when the catalog supplies a write rate. An
+explicit zero makes the writes free. If neither the tier nor the flat table
+specifies a write rate, all 109 non-read tokens use the standard input rate.
+The stop hook passes both cache counts to the same estimator when adding a
+call to `TurnCost`. A reported provider charge still takes precedence.
+
 ## Budget Enforcement
 
 Budget policy should support:

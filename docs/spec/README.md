@@ -122,8 +122,11 @@ crates/
 
 Provider implementations (OpenAI and the OpenAI-compatible endpoints for
 Anthropic, Ollama, DeepSeek, Groq, xAI, OpenRouter, Together, and Mistral)
-live inside `crates/tinyagents-harness/src/providers/` and are compiled in
-unconditionally. Optional features are owned by their packages. Tracing calls
+are available through the harness. The optional
+[Bedrock adapter](../../crates/tinyagents-harness/src/providers/bedrock/README.md)
+lives under `crates/tinyagents-harness/src/providers/`. Enable the harness
+`bedrock` feature for the AWS signer and binary event decoder. The integration
+package forwards that feature for its opt-in `live_bedrock` test. Tracing calls
 and the direct `tracing` dependency are disabled unless a package's `tracing`
 feature is enabled.
 
@@ -159,8 +162,8 @@ run status store and graph exporter were removed in TinyAgents #61.
 
 Historical decisions that have since been settled, kept for context:
 
-- Providers remain always-compiled modules of `tinyagents-harness`, rather
-  than becoming one crate per provider.
+- Providers remain modules of `tinyagents-harness`. Drivers with additional
+  runtime dependencies, including Bedrock, can be feature gated.
 - Memory and embeddings are async, matching the rest of the harness surface.
 
 

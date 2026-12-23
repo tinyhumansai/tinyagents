@@ -46,6 +46,27 @@ fn a_priced_model_is_estimated_at_its_list_rates() {
 }
 
 #[test]
+fn turn_estimates_preserve_cache_writes() {
+    let mut call = counts(169, 0, 60);
+    call.usage.cache_creation_tokens = 9;
+    for (write_rate, expected) in [(None, 139.0), (Some(0.0), 130.0), (Some(2.0), 148.0)] {
+        let rates = ModelPricing {
+            input_per_token: Some(1.0),
+            cache_read_input_per_token: Some(0.5),
+            cache_creation_input_per_token: write_rate,
+            ..Default::default()
+        };
+        let mut turn = TurnCost::new();
+        turn.add_call(Some(&rates), &call);
+        assert_eq!(turn.total_usd(), Some(expected));
+        assert_eq!(
+            turn.total_usd(),
+            Some(estimate_cost(&rates, &call.usage).total_cost)
+        );
+    }
+}
+
+#[test]
 fn a_reported_charge_wins_even_when_it_is_zero() {
     let paid = charged(counts(1_000, 100, 0), 0.0123);
     assert_eq!(call_cost(None, &paid), CallCost::Charged(0.0123));

@@ -234,6 +234,11 @@ The answer is read back through `tinytools_agent::parse`; see
 9. Persist artifacts if configured.
 10. Emit `tool.completed` or `tool.failed`.
 
+`AskClarificationTool` returns the trimmed question to the caller. Its
+`question asked` trace records only the question's byte length in
+`question_len`. Run `cargo test -p tinyagents-harness-tools --test ask_clarification_logging`
+to check that the question text stays out of the trace.
+
 Validation failures should produce a model-consumable error message when the
 agent loop can recover, and a hard error when policy forbids repair.
 
